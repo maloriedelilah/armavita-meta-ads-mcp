@@ -1,6 +1,9 @@
 # Pinned by digest (ADS-63): a tag moves, and two builds weeks apart would run different
 # bases with no diff to show for it. To upgrade, look up the new digest and change it here.
-FROM python:3.11.18-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535 AS armavita-runtime
+# What ships is authortools-metaapi's armavita/Dockerfile, which builds this repo at a pinned
+# commit on its own base. This file is for CI's image check and local runs, so it uses the
+# same base as metaapi (ADS-254): change the two together.
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS armavita-runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
