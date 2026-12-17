@@ -152,7 +152,9 @@ async def manage_value_rules(
       objects, shaped as read_value_rule_set returns them). Optional `product_type`
       (AUDIENCE, LEADGEN_ADS, OMNI_CHANNEL) and `entry_point`.
     - "update": change a set's `name`, `rules` or `entry_point` (`rule_set_id`), or take it
-      off the account default with `is_default_setting: false`.
+      off the account default with `is_default_setting: false`. A set that is already the
+      account default can only be renamed or taken off the default here; its rules and entry
+      point are changed in Ads Manager.
 
     Value rules change bids, not budgets, so they don't raise total spend. Making a set the
     account default (it then applies to every new ad set) stays Malorie's call in Ads Manager,
@@ -209,5 +211,20 @@ async def manage_value_rules(
         params["is_default_setting"] = "false"
     if not params:
         return _json({"error": "update needs at least one of name, rules, entry_point or is_default_setting: false."})
+
+    # A set that's already the account default applies to every new ad set, so changing its
+    # rules or entry point is the same call as making it the default: Malorie's, in Ads Manager
+    # (Errata on ADS-290). Read the flag first, and fail closed if the read doesn't answer.
+    if "rules" in params or "entry_point" in params:
+        current = await make_api_request(rule_set, meta_access_token, {"fields": "id,is_default_setting"})
+        if not isinstance(current, dict) or "error" in current or "is_default_setting" not in current:
+            return _json({"error": f"Couldn't read rule set {rule_set}'s default setting, so nothing was changed. Try again."})
+        if current.get("is_default_setting") is True or str(current.get("is_default_setting")).lower() == "true":
+            return _json({"error": (
+                f"Rule set {rule_set} is the account default, so changing its rules or entry point reaches every "
+                "new ad set. Change it in Ads Manager, or take it off the default first "
+                "(update with is_default_setting: false, which needs Malorie's say-so), then edit it."
+            )})
+
     payload = await make_api_request(rule_set, meta_access_token, params, method="POST")
     return _json(payload)

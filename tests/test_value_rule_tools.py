@@ -138,11 +138,44 @@ async def test_create_posts_to_the_account_edge():
     assert params == {"name": "Women 25-64", "rules": RULES, "product_type": "AUDIENCE", "entry_point": "L2_AUDIENCE"}
 
 
+async def _manage_seq(replies, **kwargs):
+    with patch(_PATCH_TARGET, new_callable=AsyncMock) as api:
+        api.side_effect = list(replies)
+        raw = await manage_value_rules(meta_access_token="t", **kwargs)
+    return json.loads(raw), api
+
+
 @pytest.mark.asyncio
-async def test_update_posts_only_the_changes():
-    _, api = await _manage(action="update", rule_set_id="987", rules=RULES, is_default_setting=False)
-    endpoint, _, params = api.call_args.args
-    assert endpoint == "987" and params == {"rules": RULES, "is_default_setting": "false"}
+async def test_update_reads_the_default_flag_then_posts_only_the_changes():
+    out, api = await _manage_seq([{"id": "987", "is_default_setting": False}, {"success": True}],
+                                 action="update", rule_set_id="987", rules=RULES, is_default_setting=False)
+    read, write = api.call_args_list
+    assert read.args[0] == "987" and read.args[2] == {"fields": "id,is_default_setting"} and "method" not in read.kwargs
+    assert write.args[0] == "987" and write.args[2] == {"rules": RULES, "is_default_setting": "false"}
+    assert write.kwargs["method"] == "POST"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"rules": RULES}, {"entry_point": "L2_AUDIENCE"}, {"rules": RULES, "name": "x"}])
+async def test_the_default_sets_rules_and_entry_point_are_refused(change):
+    for flag in (True, "true"):
+        out, api = await _manage_seq([{"id": "987", "is_default_setting": flag}, {"success": True}],
+                                     action="update", rule_set_id="987", **change)
+        assert "account default" in out["error"] and api.await_count == 1  # the read, never a write
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [{"error": {"message": "HTTP Error: 500"}}, {"id": "987"}, "nope"])
+async def test_a_failed_default_read_refuses_the_change(reply):
+    out, api = await _manage_seq([reply, {"success": True}], action="update", rule_set_id="987", rules=RULES)
+    assert "nothing was changed" in out["error"] and api.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_renaming_or_taking_a_set_off_the_default_needs_no_read():
+    for change in ({"name": "Renamed"}, {"is_default_setting": False}, {"name": "x", "is_default_setting": False}):
+        out, api = await _manage(action="update", rule_set_id="987", **change)
+        assert api.await_count == 1 and api.call_args.kwargs["method"] == "POST"
 
 
 @pytest.mark.asyncio
