@@ -14,6 +14,11 @@ Safety:
   other kind takes a plain object id, never an account or "me".
 - `fields` are 1-30 simple names (letters, digits, "_"). Nested edges (`creative{...}`),
   dotted paths and anything that names a credential are refused, as upstream does.
+- An edge named as a plain field still counts: Graph expands it. So the edges that carry
+  other people's personal data are refused by name, whatever the kind (Errata on ADS-291):
+  `leads` (lead-form submissions: names, emails, phone numbers) and its relatives, a
+  business's `users`/`assigned_users`, and Page edges like `conversations`, `messages`,
+  `comments` and `feed`, in case a Page's id is passed. This connector never reads them.
 - Meta's own permissions decide what the token can read. Any token-bearing value in the
   answer is redacted by graph_client, as for every tool.
 """
@@ -50,6 +55,18 @@ _CREDENTIAL_NAMES = {
 }
 
 
+# Edges that return other people's personal data. Named as a plain field, Graph expands an
+# edge, so these are refused by name (ADS-291, Errata): lead-form submissions, the people on
+# a business or account, and a Page's conversations, comments and posts.
+PERSONAL_DATA_EDGES = frozenset({
+    "leads", "leadgen_forms", "field_data", "test_leads",
+    "users", "assigned_users", "business_users", "system_users", "pending_users", "agencies",
+    "conversations", "messages", "participants", "comments", "reactions", "likes", "sharedposts",
+    "feed", "posts", "published_posts", "tagged", "visitor_posts", "ratings", "subscribers",
+    "blocked", "roles", "admins",
+})
+
+
 def _json(payload: Dict[str, Any]) -> str:
     return json.dumps(payload, indent=2)
 
@@ -72,6 +89,11 @@ def _fields_problem(fields: List[str]) -> Optional[str]:
             )
         if _is_credential(field):
             return f"'{field}' names a credential. Tokens and secrets are never read."
+        if field.lower() in PERSONAL_DATA_EDGES:
+            return (
+                f"'{field}' is an edge that returns other people's personal data (for example lead-form "
+                "submissions or a business's users). This connector doesn't read it."
+            )
     return None
 
 
@@ -108,7 +130,9 @@ async def inspect_ad_object(
     - creative: ["url_tags", "object_story_spec", "asset_feed_spec"]
 
     Read-only. Nested edges (creative{...}) and credential fields are refused; ask for the
-    nested object's id and inspect it separately.
+    nested object's id and inspect it separately. An edge named as a plain field is expanded
+    by Meta, so edges that return other people's personal data (leads, a business's users,
+    a Page's conversations, comments or posts) are refused.
     """
     kind_value = str(kind or "").strip().lower()
     if kind_value not in KINDS:
