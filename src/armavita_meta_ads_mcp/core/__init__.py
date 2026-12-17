@@ -65,6 +65,7 @@ from .conversion_tools import (
     update_custom_conversion,
 )
 from .derived_metrics_tools import list_ad_custom_derived_metrics
+from .inspect_tools import inspect_ad_object
 from .insights_async_tools import (
     create_insights_job,
     read_insights_job,
@@ -163,4 +164,5 @@ __all__ = [
     "read_reach_frequency_prediction",
     "list_value_rule_sets",
     "read_value_rule_set",
+    "inspect_ad_object",
 ]
