@@ -88,6 +88,7 @@ EXPECTED_V1_TOOLS = {
     "read_reach_frequency_prediction",
     "list_value_rule_sets",
     "read_value_rule_set",
+    "inspect_ad_object",
 }
 
 
