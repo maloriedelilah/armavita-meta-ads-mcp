@@ -81,6 +81,15 @@ async def test_duplicates_are_asked_once():
         ({"kind": "account", "object_id": "1", "fields": ["app_secret"]}, "credential"),
         ({"kind": "account", "object_id": "1", "fields": ["password"]}, "credential"),
         ({"kind": "account", "object_id": "1", "fields": ["cookie"]}, "credential"),
+        # An edge named as a plain field is expanded by Graph: personal-data edges are refused (Errata).
+        ({"kind": "ad", "object_id": "1", "fields": ["status", "leads"]}, "personal data"),
+        ({"kind": "ad", "object_id": "1", "fields": ["Leads"]}, "personal data"),
+        ({"kind": "creative", "object_id": "1", "fields": ["field_data"]}, "personal data"),
+        ({"kind": "account", "object_id": "1", "fields": ["users"]}, "personal data"),
+        ({"kind": "account", "object_id": "1", "fields": ["assigned_users"]}, "personal data"),
+        ({"kind": "campaign", "object_id": "1", "fields": ["conversations"]}, "personal data"),
+        ({"kind": "campaign", "object_id": "1", "fields": ["comments"]}, "personal data"),
+        ({"kind": "campaign", "object_id": "1", "fields": ["feed"]}, "personal data"),
     ],
 )
 async def test_refusals_never_reach_meta(kwargs, says):
@@ -151,3 +160,15 @@ def test_kinds_match_upstream():
     assert set(inspect_tools.KINDS) == {
         "account", "campaign", "ad_set", "ad", "creative", "custom_audience", "saved_audience", "video", "label",
     }
+
+
+def test_every_personal_data_edge_is_refused_before_any_call():
+    for edge in sorted(inspect_tools.PERSONAL_DATA_EDGES):
+        out, api = asyncio.run(_inspect(kind="ad", object_id="1", fields=[edge]))
+        assert "personal data" in out["error"], edge
+        api.assert_not_awaited()
+
+
+def test_ordinary_edges_and_fields_still_work():
+    out, api = asyncio.run(_inspect(kind="ad", object_id="1", fields=["adcreatives", "ad_review_feedback", "issues_info"]))
+    assert "error" not in out and api.await_count == 1
