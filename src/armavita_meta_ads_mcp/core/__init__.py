@@ -81,7 +81,7 @@ from .reach_frequency_tools import (
 )
 from .recommendation_tools import apply_recommendation, list_recommendations
 from .threads_tools import create_threads_account, get_threads_account
-from .value_rule_tools import list_value_rule_sets, read_value_rule_set
+from .value_rule_tools import list_value_rule_sets, manage_value_rules, read_value_rule_set
 
 __all__ = [
     "mcp_server",
@@ -170,4 +170,5 @@ __all__ = [
     "query_targeting",
     "read_ad_rules",
     "manage_ad_rules",
+    "manage_value_rules",
 ]

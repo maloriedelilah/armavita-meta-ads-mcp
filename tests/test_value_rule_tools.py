@@ -113,3 +113,66 @@ async def test_read_value_rule_set_stops_after_an_error():
 
     assert json.loads(raw)["error"]["message"] == "Unsupported get request"
     assert mock_api.call_count == 1
+
+
+# --- manage_value_rules (ADS-290) ---------------------------------------------------------------
+
+from armavita_meta_ads_mcp.core.value_rule_tools import manage_value_rules  # noqa: E402
+
+RULES = [{"name": "Women 25-64", "adjust_sign": "INCREASE", "adjust_value": 20, "conditions": [{"field": "gender", "operator": "IN", "values": ["F"]}]}]
+
+
+async def _manage(**kwargs):
+    with patch(_PATCH_TARGET, new_callable=AsyncMock) as api:
+        api.return_value = {"id": "rs_9"}
+        raw = await manage_value_rules(meta_access_token="t", **kwargs)
+    return json.loads(raw), api
+
+
+@pytest.mark.asyncio
+async def test_create_posts_to_the_account_edge():
+    out, api = await _manage(action="create", ad_account_id="123", name="Women 25-64", rules=RULES, product_type="audience", entry_point="l2_audience")
+    assert out == {"id": "rs_9"}
+    endpoint, _, params = api.call_args.args
+    assert endpoint == "act_123/value_rule_set" and api.call_args.kwargs["method"] == "POST"
+    assert params == {"name": "Women 25-64", "rules": RULES, "product_type": "AUDIENCE", "entry_point": "L2_AUDIENCE"}
+
+
+@pytest.mark.asyncio
+async def test_update_posts_only_the_changes():
+    _, api = await _manage(action="update", rule_set_id="987", rules=RULES, is_default_setting=False)
+    endpoint, _, params = api.call_args.args
+    assert endpoint == "987" and params == {"rules": RULES, "is_default_setting": "false"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs, says", [
+    ({"action": "delete", "rule_set_id": "987"}, "never deleted"),
+    ({"action": "update", "rule_set_id": "987", "is_default_setting": True}, "account default"),
+    ({"action": "create", "ad_account_id": "123", "name": "x", "rules": RULES, "is_default_setting": True}, "account default"),
+    ({"action": "create", "ad_account_id": "me", "name": "x", "rules": RULES}, "ad_account_id must be"),
+    ({"action": "create", "ad_account_id": "123", "name": "x"}, "needs name and rules"),
+    ({"action": "create", "ad_account_id": "123", "name": "x", "rules": []}, "1 to 256"),
+    ({"action": "create", "ad_account_id": "123", "name": "x", "rules": [{}] }, "non-empty object"),
+    ({"action": "create", "ad_account_id": "123", "name": "x", "rules": [{"a": 1}] * 257}, "1 to 256"),
+    ({"action": "create", "ad_account_id": "123", "name": "", "rules": RULES}, "1 to 256 characters"),
+    ({"action": "create", "ad_account_id": "123", "name": "x", "rules": RULES, "product_type": "ADS"}, "Invalid product_type"),
+    ({"action": "create", "ad_account_id": "123", "name": "x", "rules": RULES, "entry_point": "ANYWHERE"}, "Invalid entry_point"),
+    ({"action": "create", "ad_account_id": "123", "rule_set_id": "9", "name": "x", "rules": RULES}, "create takes"),
+    ({"action": "update", "rule_set_id": "rs_9", "name": "x"}, "numeric id"),
+    ({"action": "update", "rule_set_id": "987", "product_type": "AUDIENCE"}, "update takes"),
+    ({"action": "update", "rule_set_id": "987"}, "at least one"),
+])
+async def test_manage_refusals_never_reach_meta(kwargs, says):
+    out, api = await _manage(**kwargs)
+    error = out["error"]
+    assert says in (error["message"] if isinstance(error, dict) else error)
+    api.assert_not_awaited()
+
+
+def test_manage_is_not_read_only():
+    from armavita_meta_ads_mcp.core.mcp_runtime import _import_tool_modules, mcp_server
+
+    _import_tool_modules()
+    annotations = mcp_server._tool_manager._tools["manage_value_rules"].annotations
+    assert annotations.readOnlyHint is False and annotations.destructiveHint is False
