@@ -90,6 +90,8 @@ EXPECTED_V1_TOOLS = {
     "read_value_rule_set",
     "inspect_ad_object",
     "query_targeting",
+    "read_ad_rules",
+    "manage_ad_rules",
 }
 
 
