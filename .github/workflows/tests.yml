@@ -1,8 +1,9 @@
 name: tests
 
 on:
+  # Every PR, not only those into main: a PR stacked on another PR's branch
+  # needs CI too (#60 got no run until its base was moved; General #6998).
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
