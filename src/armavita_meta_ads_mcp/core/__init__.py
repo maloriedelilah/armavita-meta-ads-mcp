@@ -66,6 +66,7 @@ from .conversion_tools import (
 )
 from .derived_metrics_tools import list_ad_custom_derived_metrics
 from .inspect_tools import inspect_ad_object
+from .mutation_plan_tools import apply_mutation_plan, build_mutation_plan, discard_mutation_plan, get_mutation_plan
 from .label_tools import change_ad_labels, manage_ad_label
 from .preview_asset_tools import generate_creative_previews, read_ad_assets
 from .targeting_check_tools import query_targeting
@@ -171,6 +172,10 @@ __all__ = [
     "list_value_rule_sets",
     "read_value_rule_set",
     "inspect_ad_object",
+    "build_mutation_plan",
+    "get_mutation_plan",
+    "apply_mutation_plan",
+    "discard_mutation_plan",
     "manage_ad_label",
     "change_ad_labels",
     "generate_creative_previews",
