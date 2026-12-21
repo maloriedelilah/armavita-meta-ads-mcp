@@ -139,8 +139,8 @@ async def test_update_refusals_after_reading_send_no_write(current, kwargs, says
 
 
 @pytest.mark.parametrize("kwargs, says", [
-    ({"action": "delete"}, "aren't deleted"),
-    ({"action": "stop"}, "aren't deleted"),
+    ({"action": "delete"}, "action must be one of"),
+    ({"action": "stop", "budget_value": 1, "budget_value_type": "ABSOLUTE"}, "only schedule_id"),
     ({"action": "update", "schedule_id": "act_1", "budget_value": 1, "budget_value_type": "ABSOLUTE"}, BAD_ID),
     ({"action": "update"}, "Nothing to change"),
     ({"action": "update", "budget_value": 100}, "together"),
@@ -154,3 +154,37 @@ async def test_update_refusals_before_any_call(kwargs, says):
     raw, api = await _run(manage_budget_schedules, **kwargs)
     assert _says(_err(raw), says)
     api.assert_not_awaited()
+
+
+# --- stopping (Malorie, Dec 21: allowed; it only removes the planned increase) ------------------
+
+async def test_stop_reads_the_schedule_then_deletes_only_it():
+    raw, api = await _run(manage_budget_schedules, replies=[{**_current(NOW + HOUR, NOW + 5 * HOUR), "budget_value_type": "ABSOLUTE"}, {"success": True}],
+                          action="stop", schedule_id="555")
+    assert json.loads(raw) == {"success": True}
+    read, delete = api.await_args_list
+    assert read.args[0] == "555" and read.kwargs["method"] == "GET" and "budget_value_type" in read.args[2]["fields"]
+    assert delete.args[0] == "555" and delete.kwargs["method"] == "DELETE" and delete.args[2] == {}
+
+
+async def test_stop_works_on_a_running_schedule():
+    raw, api = await _run(manage_budget_schedules, replies=[{**_current(NOW - HOUR, NOW + HOUR), "budget_value_type": "MULTIPLIER"}, {"success": True}],
+                          action="stop", schedule_id="555")
+    assert api.await_args_list[-1].kwargs["method"] == "DELETE"
+
+
+@pytest.mark.parametrize("current, says", [
+    # A campaign's id: Graph refuses the schedule fields, so nothing is deleted.
+    ({"error": {"message": "(#100) Tried accessing nonexisting field (budget_value_type)"}}, "couldn't be read as a budget schedule"),
+    # Something that answers but isn't a schedule.
+    ({"id": "555", "name": "My campaign"}, "couldn't be read as a budget schedule"),
+    ({"id": "555", "budget_value_type": "DAILY", "time_start": _iso(NOW), "time_end": _iso(NOW + HOUR)}, "couldn't be read as a budget schedule"),
+    ({"id": "999", "budget_value_type": "ABSOLUTE", "time_start": _iso(NOW), "time_end": _iso(NOW + HOUR)}, "couldn't be read as a budget schedule"),
+    ({"id": "555", "budget_value_type": "ABSOLUTE", "time_start": "soon", "time_end": _iso(NOW + HOUR)}, "couldn't be read as a budget schedule"),
+    # Already over.
+    ({"id": "555", "budget_value_type": "ABSOLUTE", "time_start": _iso(NOW - 6 * HOUR), "time_end": _iso(NOW - HOUR)}, "already ended"),
+])
+async def test_stop_never_deletes_what_isnt_a_live_schedule(current, says):
+    raw, api = await _run(manage_budget_schedules, replies=[current], action="stop", schedule_id="555")
+    assert says in _err(raw)
+    assert api.await_count == 1 and api.await_args.kwargs["method"] == "GET"
