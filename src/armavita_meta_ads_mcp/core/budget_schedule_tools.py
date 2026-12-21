@@ -11,7 +11,9 @@ src/budget_schedules.rs (branch rust, 32f0f80; ADS-294), with this fork's guards
   window of at least 3 hours, and no start in the past.
 - An edit reads the schedule first and fails closed if it can't. A schedule that has ended
   isn't changed. A running one keeps its start, and its new end must still be ahead.
-- Nothing is deleted from here.
+- "stop" cancels a schedule with Meta's DELETE on it (Malorie, Dec 21: it only removes the
+  planned increase). The id is read first and must be a budget schedule, so a campaign's or
+  ad's id can never reach the DELETE. Nothing else is deleted from here.
 """
 
 
@@ -36,7 +38,7 @@ _MAX_UNIX_SECONDS = 10**11
 _FIELDS = "id,budget_value,budget_value_type,time_start,time_end,recurrence_type"
 _NUMERIC = re.compile(r"^\d+$")
 READ_ACTIONS = ("list", "read")
-MANAGE_ACTIONS = ("update",)
+MANAGE_ACTIONS = ("update", "stop")
 
 
 def _refuse(message: str) -> str:
@@ -230,9 +232,11 @@ async def manage_budget_schedules(
     time_start: Optional[int] = None,
     time_end: Optional[int] = None,
 ) -> str:
-    """Change a budget schedule (a scheduled budget increase). Never deletes.
+    """Change or stop a budget schedule (a scheduled budget increase).
 
     `action`:
+    - "stop": cancel a schedule (`schedule_id`), upcoming or running. Meta deletes the
+      schedule, so the campaign or ad set goes back to its normal budget; nothing else changes.
     - "update": change a schedule's amount and/or its window (`schedule_id`). Give
       `budget_value` with `budget_value_type` (ABSOLUTE in the account's minor units, e.g.
       cents; or MULTIPLIER as a percentage of the daily budget), and/or `time_start` with
@@ -246,10 +250,29 @@ async def manage_budget_schedules(
     """
     op = str(action or "").strip().lower()
     if op not in MANAGE_ACTIONS:
-        return _refuse(f"action must be one of: {', '.join(MANAGE_ACTIONS)}. Schedules aren't deleted from here.")
+        return _refuse(f"action must be one of: {', '.join(MANAGE_ACTIONS)}.")
     schedule = _numeric(schedule_id)
     if not schedule:
         return _refuse("schedule_id must be the schedule's numeric id.")
+
+    if op == "stop":
+        if any(v is not None for v in (budget_value, budget_value_type, time_start, time_end)):
+            return _refuse("stop takes only schedule_id.")
+        current = await make_api_request(schedule, meta_access_token, {"fields": "id,budget_value_type,time_start,time_end"}, method="GET")
+        # Only a budget schedule has these fields; a campaign, ad set or ad id fails this read.
+        if (
+            not isinstance(current, dict)
+            or "error" in current
+            or str(current.get("id", "")) != schedule
+            or str(current.get("budget_value_type", "")).upper() not in _ALLOWED_BUDGET_VALUE_TYPES
+            or _unix(current.get("time_start")) is None
+            or _unix(current.get("time_end")) is None
+        ):
+            return _refuse(f"{schedule} couldn't be read as a budget schedule, so nothing was stopped.")
+        if _unix(current.get("time_end")) <= time.time():
+            return _refuse("This schedule has already ended; there's nothing to stop.")
+        result = await make_api_request(schedule, meta_access_token, {}, method="DELETE")
+        return json.dumps(result, indent=2)
 
     payload: Dict[str, Any] = {}
     if (budget_value is None) != (budget_value_type is None):
