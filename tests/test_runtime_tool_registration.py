@@ -93,6 +93,8 @@ EXPECTED_V1_TOOLS = {
     "inspect_ad_object",
     "manage_ad_label",
     "change_ad_labels",
+    "generate_creative_previews",
+    "read_ad_assets",
     "query_targeting",
     "read_ad_rules",
     "manage_ad_rules",
