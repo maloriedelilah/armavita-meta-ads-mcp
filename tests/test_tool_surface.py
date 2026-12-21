@@ -523,7 +523,7 @@ def test_v1_signature_snapshot():
                               'custom_event_type',
                               'default_conversion_value',
                               'send_empty'],
- 'upload_ad_image_asset': ['ad_account_id', 'meta_access_token', 'image_file_path', 'image_source_url', 'name'],
+ 'upload_ad_image_asset': ['ad_account_id', 'meta_access_token', 'image_file_path', 'image_source_url', 'name', 'source_ad_account_id', 'source_image_hash'],
  'upload_ad_video_asset': ['ad_account_id',
                            'meta_access_token',
                            'video_file_path',

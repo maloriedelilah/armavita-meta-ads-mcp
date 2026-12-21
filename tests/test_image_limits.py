@@ -19,7 +19,7 @@ from PIL import Image as PILImage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from armavita_meta_ads_mcp.core import ad_tools, image_limits, media_helpers
+from armavita_meta_ads_mcp.core import ad_tools, image_limits, media_helpers, media_root
 from armavita_meta_ads_mcp.core.ad_tools import upload_ad_image_asset, upload_ad_video_asset
 
 _RealAsyncClient = httpx.AsyncClient
@@ -156,7 +156,8 @@ async def test_a_missing_path_is_not_sent_to_meta_as_image_bytes():
             ad_account_id="act_1", image_file_path="/home/someone/private/cover-final.png", meta_access_token="t"
         )
     api.assert_not_called()
-    assert _error(raw) == image_limits.NOT_AN_IMAGE
+    # ADS-300: with no META_MEDIA_ROOT, a path is refused before anything is read.
+    assert _error(raw) == media_root.NOT_CONFIGURED
     assert "/home/someone" not in raw
 
 
@@ -183,6 +184,7 @@ async def test_valid_base64_still_uploads():
 
 @pytest.mark.asyncio
 async def test_oversized_local_files_are_not_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("META_MEDIA_ROOT", str(tmp_path))
     image = tmp_path / "big.png"
     image.write_bytes(b"x" * 200)
     video = tmp_path / "big.mp4"
@@ -190,8 +192,8 @@ async def test_oversized_local_files_are_not_read(tmp_path, monkeypatch):
     monkeypatch.setattr(image_limits, "MAX_IMAGE_BYTES", 100)
     monkeypatch.setattr(image_limits, "MAX_VIDEO_FILE_BYTES", 100)
     with patch.object(ad_tools, "make_api_request", new_callable=AsyncMock) as api:
-        image_reply = await upload_ad_image_asset(ad_account_id="act_1", image_file_path=str(image), meta_access_token="t")
-        video_reply = await upload_ad_video_asset(ad_account_id="act_1", video_file_path=str(video), meta_access_token="t")
+        image_reply = await upload_ad_image_asset(ad_account_id="act_1", image_file_path="big.png", meta_access_token="t")
+        video_reply = await upload_ad_video_asset(ad_account_id="act_1", video_file_path="big.mp4", meta_access_token="t")
     api.assert_not_called()
     assert "Meta's limit" in _error(image_reply)
     assert "video_source_url" in _error(video_reply)

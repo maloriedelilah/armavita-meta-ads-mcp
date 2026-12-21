@@ -41,7 +41,7 @@ def _id_problem(name: str, value: str) -> Optional[str]:
     lowered = name.lower()
     if value in _ID_KEYWORDS.get(lowered, set()):
         return None
-    if lowered == "ad_account_id":
+    if lowered == "ad_account_id" or lowered.endswith("_ad_account_id"):
         if not _ACCOUNT_ID.match(value):
             return f"{name} must be an ad account ID like act_1234567890 (or just the digits)."
         return None
