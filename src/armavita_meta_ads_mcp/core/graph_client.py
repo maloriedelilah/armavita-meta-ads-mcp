@@ -5,10 +5,12 @@
 
 
 import asyncio
+import contextvars
+import copy
 import functools
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -232,6 +234,25 @@ def _sanitize_response_payload(value: Any) -> Any:
     return value
 
 
+# Write plans (ADS-292): while a plan is being built or checked, every write a tool makes is
+# recorded here and sent to Meta as a dry run (execution_options=["validate_only"]), so the
+# tool's own guards and reads run as usual but nothing in Meta changes. DELETEs and uploads
+# are refused outright in that mode: a plan never deletes or uploads.
+_plan_capture: contextvars.ContextVar[Optional[List[Dict[str, Any]]]] = contextvars.ContextVar("plan_capture", default=None)
+
+
+def start_plan_capture() -> contextvars.Token:
+    """Begin recording writes as dry runs in this task. Pass the result to stop_plan_capture."""
+    return _plan_capture.set([])
+
+
+def stop_plan_capture(token: contextvars.Token) -> List[Dict[str, Any]]:
+    """Stop recording and return the writes recorded since start_plan_capture."""
+    captured = _plan_capture.get() or []
+    _plan_capture.reset(token)
+    return captured
+
+
 async def make_api_request(
     endpoint: str,
     meta_access_token: str,
@@ -257,6 +278,14 @@ async def make_api_request(
     if path_problem:
         # Backstop for ADS-53: never let ?, #, &, . or .. in an ID reshape the request.
         return {"error": {"message": path_problem}}
+
+    captured = _plan_capture.get()
+    if captured is not None and method != "GET":
+        if method != "POST" or files:
+            return {"error": {"message": "This change can't go in a write plan: plans don't delete or upload.", "write_outcome": "not_sent"}}
+        captured.append({"endpoint": endpoint, "params": copy.deepcopy(params or {})})
+        params = dict(params or {})
+        params["execution_options"] = ["validate_only"]
 
     url = f"{META_GRAPH_API_BASE}/{endpoint}"
     request_params = _normalize_request_params(params)
