@@ -66,6 +66,7 @@ from .conversion_tools import (
 )
 from .derived_metrics_tools import list_ad_custom_derived_metrics
 from .inspect_tools import inspect_ad_object
+from .label_tools import change_ad_labels, manage_ad_label
 from .targeting_check_tools import query_targeting
 from .ad_rule_tools import manage_ad_rules, read_ad_rules
 from .insights_async_tools import (
@@ -169,6 +170,8 @@ __all__ = [
     "list_value_rule_sets",
     "read_value_rule_set",
     "inspect_ad_object",
+    "manage_ad_label",
+    "change_ad_labels",
     "query_targeting",
     "read_ad_rules",
     "manage_ad_rules",
