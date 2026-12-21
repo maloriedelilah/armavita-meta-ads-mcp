@@ -90,7 +90,7 @@ async def test_make_api_request_sanitizes_success_payload_urls():
     with patch("armavita_meta_ads_mcp.core.graph_client.httpx.AsyncClient", return_value=_FakeClient()):
         payload = await make_api_request("act_123/campaigns", "token", {"page_size": 10}, method="GET")
 
-    assert "paging" in payload
-    assert "next" in payload["paging"]
-    assert "access_token=" not in payload["paging"]["next"]
-    assert "after=abc" in payload["paging"]["next"]
+    # ADS-299: the paging URL is gone; its cursor comes back as next_cursor.
+    assert "paging" not in payload
+    assert payload["next_cursor"] == "abc"
+    assert "secret-token" not in str(payload) and "graph.facebook.com" not in str(payload)

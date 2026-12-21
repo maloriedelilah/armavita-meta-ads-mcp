@@ -231,12 +231,7 @@ async def _fetch_insights_rows(
         if isinstance(page_rows, list):
             rows.extend(row for row in page_rows if isinstance(row, dict))
 
-        after = None
-        paging = data.get("paging")
-        if isinstance(paging, dict) and paging.get("next"):
-            cursors = paging.get("cursors")
-            if isinstance(cursors, dict):
-                after = cursors.get("after")
+        after = data.get("next_cursor")  # ADS-299: graph_client lifts the cursor out of paging
         if not after:
             break
     else:
