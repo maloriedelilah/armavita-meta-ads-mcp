@@ -40,6 +40,8 @@ EXPECTED_V1_TOOLS = {
     "list_insights",
     "create_report",
     "create_campaign_budget_schedule",
+    "read_budget_schedules",
+    "manage_budget_schedules",
     "search_interests",
     "suggest_interests",
     "estimate_audience_size",
