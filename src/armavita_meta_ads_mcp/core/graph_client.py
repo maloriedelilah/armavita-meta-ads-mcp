@@ -5,11 +5,13 @@
 
 
 import asyncio
+import contextvars
+import copy
 import functools
 import json
 import os
-from typing import Any, Dict, Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -123,6 +125,13 @@ def _normalize_request_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any
     payload: Dict[str, Any] = _remap_graph_keys(dict(params or {}))
     for key in [k for k in payload if str(k).lower() in ("access_token", "meta_access_token")]:
         payload.pop(key)
+    # ADS-299: an offset-paged edge hands out "offset:N" as its next_cursor.
+    cursor = payload.get("after")
+    if isinstance(cursor, str) and cursor.startswith(OFFSET_CURSOR_PREFIX):
+        offset = cursor[len(OFFSET_CURSOR_PREFIX):]
+        if offset.isdigit():
+            payload.pop("after")
+            payload["offset"] = int(offset)
     normalized: Dict[str, Any] = {}
     for key, value in payload.items():
         if isinstance(value, (dict, list)):
@@ -130,6 +139,61 @@ def _normalize_request_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any
         else:
             normalized[key] = value
     return normalized
+
+
+OFFSET_CURSOR_PREFIX = "offset:"
+MAX_CURSOR_CHARS = 2048
+
+
+def _next_cursor(paging: Dict[str, Any]) -> Optional[str]:
+    """The cursor for the next page, only when Meta says there is one."""
+    link = paging.get("next")
+    if not isinstance(link, str) or not link:
+        return None
+    cursors = paging.get("cursors")
+    cursor = cursors.get("after") if isinstance(cursors, dict) else None
+    if not cursor:
+        query = parse_qs(urlsplit(link).query)
+        if query.get("after"):
+            cursor = query["after"][0]
+        elif query.get("offset") and query["offset"][0].isdigit():
+            cursor = OFFSET_CURSOR_PREFIX + query["offset"][0]
+    if not isinstance(cursor, str) or not cursor or len(cursor) > MAX_CURSOR_CHARS:
+        return None
+    return cursor
+
+
+def _strip_paging_links(value: Any) -> Any:
+    """Drop Meta's paging URLs anywhere in a payload; cursors stay (ADS-299)."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if key == "paging" and isinstance(item, dict):
+                out[key] = {k: _strip_paging_links(v) for k, v in item.items() if k not in ("next", "previous")}
+            else:
+                out[key] = _strip_paging_links(item)
+        return out
+    if isinstance(value, list):
+        return [_strip_paging_links(item) for item in value]
+    return value
+
+
+def _normalize_paging(payload: Any) -> Any:
+    """ADS-299: a list reply carries `next_cursor`, never Meta's paging URLs.
+
+    Pass `next_cursor` back as `page_cursor` with the same arguments to get the next page.
+    No `next_cursor` means this is the last page. Nested edges keep their cursors but lose
+    their URLs too, since a URL carries the Graph version, the query and possibly more.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    paging = payload.get("paging")
+    out = _strip_paging_links({k: v for k, v in payload.items() if k != "paging"})
+    if isinstance(paging, dict):
+        next_cursor = _next_cursor(paging)
+        if next_cursor:
+            out["next_cursor"] = next_cursor
+    return out
 
 
 def _sanitize_url(raw_url: str) -> str:
@@ -170,6 +234,25 @@ def _sanitize_response_payload(value: Any) -> Any:
     return value
 
 
+# Write plans (ADS-292): while a plan is being built or checked, every write a tool makes is
+# recorded here and sent to Meta as a dry run (execution_options=["validate_only"]), so the
+# tool's own guards and reads run as usual but nothing in Meta changes. DELETEs and uploads
+# are refused outright in that mode: a plan never deletes or uploads.
+_plan_capture: contextvars.ContextVar[Optional[List[Dict[str, Any]]]] = contextvars.ContextVar("plan_capture", default=None)
+
+
+def start_plan_capture() -> contextvars.Token:
+    """Begin recording writes as dry runs in this task. Pass the result to stop_plan_capture."""
+    return _plan_capture.set([])
+
+
+def stop_plan_capture(token: contextvars.Token) -> List[Dict[str, Any]]:
+    """Stop recording and return the writes recorded since start_plan_capture."""
+    captured = _plan_capture.get() or []
+    _plan_capture.reset(token)
+    return captured
+
+
 async def make_api_request(
     endpoint: str,
     meta_access_token: str,
@@ -195,6 +278,14 @@ async def make_api_request(
     if path_problem:
         # Backstop for ADS-53: never let ?, #, &, . or .. in an ID reshape the request.
         return {"error": {"message": path_problem}}
+
+    captured = _plan_capture.get()
+    if captured is not None and method != "GET":
+        if method != "POST" or files:
+            return {"error": {"message": "This change can't go in a write plan: plans don't delete or upload.", "write_outcome": "not_sent"}}
+        captured.append({"endpoint": endpoint, "params": copy.deepcopy(params or {})})
+        params = dict(params or {})
+        params["execution_options"] = ["validate_only"]
 
     url = f"{META_GRAPH_API_BASE}/{endpoint}"
     request_params = _normalize_request_params(params)
@@ -229,7 +320,7 @@ async def make_api_request(
                 _log_rate_headers(response.headers, endpoint)
                 response.raise_for_status()
                 try:
-                    return _sanitize_response_payload(response.json())
+                    return _normalize_paging(_sanitize_response_payload(response.json()))
                 except json.JSONDecodeError:
                     return {"text_response": response.text, "status_code": response.status_code}
 

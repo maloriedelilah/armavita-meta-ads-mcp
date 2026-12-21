@@ -115,9 +115,9 @@ async def list_insights(
     date_start and date_stop), 7 one per week, any whole number of days from 1 to 90;
     "monthly" one per calendar month; "all_days" (Graph's default) one row for the whole
     range. Daily numbers for a week of ad sets are then one call: date_range "last_7d",
-    level "adset", time_increment 1. Rows multiply (days x objects), so follow the paging
-    cursor until there is no `next`, and send the same arguments with each `page_cursor`
-    (the cursor only says where to resume). Without `date_range` the range is "maximum".
+    level "adset", time_increment 1. Rows multiply (days x objects), so pass each reply's
+    `next_cursor` back as `page_cursor` until a reply has none, with the same arguments
+    each time (the cursor only says where to resume). Without `date_range` the range is "maximum".
 
     `page_size` is rows per page, 1 to 500.
     """

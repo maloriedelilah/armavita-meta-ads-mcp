@@ -292,8 +292,8 @@ async def test_make_api_request_retries_on_429_then_succeeds():
 @pytest.mark.asyncio
 async def test_create_report_follows_all_insight_pages():
     pages = [
-        {"data": [{"spend": "1"}], "paging": {"next": "u", "cursors": {"after": "C1"}}},
-        {"data": [{"spend": "2"}], "paging": {}},
+        {"data": [{"spend": "1"}], "next_cursor": "C1"},
+        {"data": [{"spend": "2"}], "data_end": True},
     ]
     calls = {"n": 0}
 
