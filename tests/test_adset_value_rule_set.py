@@ -15,6 +15,9 @@ from armavita_meta_ads_mcp.core.adset_tools import create_ad_set, list_ad_sets, 
 _PATCH_TARGET = "armavita_meta_ads_mcp.core.adset_tools.make_api_request"
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 @pytest.mark.asyncio
 async def test_update_ad_set_attaches_value_rule_set():
     with patch(_PATCH_TARGET, new_callable=AsyncMock) as mock_api:
@@ -175,20 +178,20 @@ def test_update_ad_set_over_mcp_null_refused_omitted_keeps_id_attaches():
     # for both an omitted argument and an explicit JSON null.
     with patch(_PATCH_TARGET, new_callable=AsyncMock) as mock_api:
         mock_api.return_value = {"success": True}
-        result = _call_through_mcp({"ad_set_id": "adset_1", "meta_access_token": "token", "value_rule_set_id": None})
+        result = _call_through_mcp({"ad_set_id": "adset_1", "value_rule_set_id": None})
     mock_api.assert_not_called()
     assert "value_rule_set_id is null" in str(result)
 
     with patch(_PATCH_TARGET, new_callable=AsyncMock) as mock_api:
         mock_api.return_value = {"success": True}
-        _call_through_mcp({"ad_set_id": "adset_1", "meta_access_token": "token", "daily_budget": 1000})
+        _call_through_mcp({"ad_set_id": "adset_1", "daily_budget": 1000})
     params = mock_api.call_args.args[2]
     assert "value_rule_set_id" not in params
     assert params["daily_budget"] == "1000"
 
     with patch(_PATCH_TARGET, new_callable=AsyncMock) as mock_api:
         mock_api.return_value = {"success": True}
-        _call_through_mcp({"ad_set_id": "adset_1", "meta_access_token": "token", "value_rule_set_id": "1439455934496080"})
+        _call_through_mcp({"ad_set_id": "adset_1", "value_rule_set_id": "1439455934496080"})
     assert mock_api.call_args.args[2] == {"value_rule_set_id": "1439455934496080"}
 
 
@@ -197,7 +200,7 @@ def test_update_ad_set_over_mcp_all_optionals_null_is_refused_not_detached():
     import inspect
 
     args = {name: None for name in inspect.signature(update_ad_set).parameters if name != "ad_set_id"}
-    args.update({"ad_set_id": "adset_1", "meta_access_token": "token", "daily_budget": 1500})
+    args.update({"ad_set_id": "adset_1", "daily_budget": 1500})
     with patch(_PATCH_TARGET, new_callable=AsyncMock) as mock_api:
         mock_api.return_value = {"success": True}
         result = _call_through_mcp(args)

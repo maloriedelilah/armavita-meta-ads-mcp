@@ -19,6 +19,9 @@ _API = "armavita_meta_ads_mcp.core.duplication_tools.make_api_request"
 _PREFLIGHT = "armavita_meta_ads_mcp.core.duplication_tools._run_v25_duplication_preflight"
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 def _payload(raw: str) -> dict:
     out = json.loads(raw)
     if set(out) == {"data"} and isinstance(out["data"], str):
@@ -45,7 +48,7 @@ async def test_an_option_a_tool_doesnt_take_is_refused_before_anything_is_sent(t
         "armavita_meta_ads_mcp.core.adset_tools.make_api_request", new_callable=AsyncMock
     ) as api2:
         with pytest.raises(ToolError) as refused:
-            await mcp_server.call_tool(tool, {**args, "meta_access_token": "EAA" + "x" * 30})
+            await mcp_server.call_tool(tool, {**args})
     assert dropped in str(refused.value) and "Nothing was done" in str(refused.value)
     assert api.call_count == 0 and api2.call_count == 0
 

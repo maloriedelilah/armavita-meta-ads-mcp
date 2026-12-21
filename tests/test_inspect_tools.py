@@ -23,6 +23,9 @@ _PATCH = "armavita_meta_ads_mcp.core.inspect_tools.make_api_request"
 _RealAsyncClient = httpx.AsyncClient
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 async def _inspect(**kwargs):
     with patch(_PATCH, new_callable=AsyncMock) as api:
         api.return_value = {"id": "1", "targeting": {"age_min": 25}}
@@ -123,7 +126,7 @@ def _call_tool(arguments, handler):
             with patch.object(graph_client.httpx, "AsyncClient", side_effect=factory), patch.object(
                 graph_client.asyncio, "sleep", new_callable=AsyncMock
             ):
-                return await client.call_tool("inspect_ad_object", {"meta_access_token": "t", **arguments})
+                return await client.call_tool("inspect_ad_object", {**arguments})
 
     return asyncio.run(run()), calls
 

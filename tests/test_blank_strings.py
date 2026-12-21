@@ -19,13 +19,16 @@ from armavita_meta_ads_mcp.core.mcp_runtime import _import_tool_modules, mcp_ser
 _import_tool_modules()
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 def _call(tool: str, arguments: dict):
     """Call a tool the way an MCP client does, through FastMCP's argument handling. A refusal
     may come back as a ToolError (an isError result, once ADS-59 lands); its text is the reply."""
     from mcp.server.fastmcp.exceptions import ToolError
 
     try:
-        return asyncio.run(mcp_server.call_tool(tool, {"meta_access_token": "token", **arguments}))
+        return asyncio.run(mcp_server.call_tool(tool, {**arguments}))
     except ToolError as refused:
         return str(refused)
 

@@ -23,6 +23,9 @@ _import_tool_modules()
 _RealAsyncClient = httpx.AsyncClient
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 def _call(tool: str, arguments: dict, reply):
     """A real MCP client session; the tool's Graph call answers with `reply`."""
 
@@ -30,7 +33,7 @@ def _call(tool: str, arguments: dict, reply):
         async with create_connected_server_and_client_session(mcp_server._mcp_server) as client:
             with patch.object(adset_tools, "make_api_request", new_callable=AsyncMock) as api:
                 api.return_value = reply
-                return await client.call_tool(tool, {"meta_access_token": "t", **arguments})
+                return await client.call_tool(tool, {**arguments})
 
     return asyncio.run(run())
 
@@ -142,7 +145,7 @@ def _clone(handler):
             with patch.object(graph_client.httpx, "AsyncClient", side_effect=client_factory), patch.object(
                 graph_client.asyncio, "sleep", new_callable=AsyncMock
             ):
-                return await client.call_tool("clone_campaign", {"campaign_id": "120000000000001", "meta_access_token": "t"})
+                return await client.call_tool("clone_campaign", {"campaign_id": "120000000000001"})
 
     result = asyncio.run(run())
     posts = [c for c in calls if c.method == "POST"]
