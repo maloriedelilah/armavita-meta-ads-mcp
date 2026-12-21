@@ -26,7 +26,7 @@ from .ad_tools import (
 from .ads_archive_tools import search_ads_archive
 from .adset_tools import create_ad_set, read_ad_set, list_ad_sets, update_ad_set
 from .auth_state import login
-from .budget_schedule_tools import create_campaign_budget_schedule
+from .budget_schedule_tools import create_campaign_budget_schedule, manage_budget_schedules, read_budget_schedules
 from .campaign_tools import create_campaign, read_campaign, list_campaigns, update_campaign
 from .duplication_tools import clone_ad, clone_ad_set, clone_campaign, clone_ad_creative
 from .insight_tools import list_insights
@@ -117,6 +117,8 @@ __all__ = [
     "list_account_pages",
     "list_insights",
     "create_campaign_budget_schedule",
+    "read_budget_schedules",
+    "manage_budget_schedules",
     "search_interests",
     "suggest_interests",
     "estimate_audience_size",
