@@ -66,6 +66,7 @@ from .conversion_tools import (
 )
 from .derived_metrics_tools import list_ad_custom_derived_metrics
 from .inspect_tools import inspect_ad_object
+from .mutation_plan_tools import apply_mutation_plan, build_mutation_plan, discard_mutation_plan, get_mutation_plan
 from .targeting_check_tools import query_targeting
 from .ad_rule_tools import manage_ad_rules, read_ad_rules
 from .insights_async_tools import (
@@ -167,6 +168,10 @@ __all__ = [
     "list_value_rule_sets",
     "read_value_rule_set",
     "inspect_ad_object",
+    "build_mutation_plan",
+    "get_mutation_plan",
+    "apply_mutation_plan",
+    "discard_mutation_plan",
     "query_targeting",
     "read_ad_rules",
     "manage_ad_rules",
