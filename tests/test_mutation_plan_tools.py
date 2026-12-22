@@ -242,3 +242,52 @@ async def test_outside_a_plan_writes_go_through_unchanged(graph):
     from armavita_meta_ads_mcp.core import graph_client
     await graph_client.make_api_request(ADSET, "tok-A", {"status": "PAUSED"}, method="POST")
     assert graph.real_posts and "execution_options" not in graph.real_posts[0][1]
+
+
+@pytest.mark.parametrize("tool, arguments, says", [
+    # Seen live Dec 22 (ADS-86): this reached the tool and logged a traceback.
+    ("update_ad_set", {"ad_set_id": ADSET, "name": "x"}, ["update_ad_set doesn't take 'name'", "daily_budget"]),
+    ("update_ad", {"status": "PAUSED"}, ["update_ad needs ad_id"]),
+    ("update_campaign", {"status": "PAUSED"}, ["update_campaign needs campaign_id"]),
+])
+async def test_wrong_arguments_are_named_before_any_call(graph, caplog, tool, arguments, says):
+    out = _j(await build_mutation_plan(tool=tool, arguments=arguments, meta_access_token="tok-A"))
+    assert all(s in out["error"]["message"] for s in says) and out["error"]["planned"] is False
+    assert "meta_access_token" not in out["error"]["message"] and "unhandled" not in caplog.text.lower()
+    assert graph.posts == [] and graph.gets == [] and mp._PLANS == {}
+
+
+async def test_unknown_argument_names_are_cut_short(graph):
+    out = await build_mutation_plan(tool="update_ad", arguments={"z" * 500: 1, **{f"n{i}": 1 for i in range(50)}}, meta_access_token="tok-A")
+    assert "z" * 65 not in _err(out) and "'n8'" in _err(out) and "'n9'" not in _err(out)
+
+
+async def _apply_when_the_tool_answers(graph, monkeypatch, error):
+    plan = await _build()
+
+    async def dry_run(*a, **k):
+        return {"reply": {"error": error}, "writes": []}
+
+    with monkeypatch.context() as m:
+        m.setattr(mp, "_dry_run", dry_run)
+        out = _j(await apply_mutation_plan(plan_id=plan["plan_id"], confirmation_token=plan["confirmation_token"], meta_access_token="tok-A"))
+    assert out["error"]["write_outcome"] == "not_sent" and graph.real_posts == []
+    return plan, out["error"]
+
+
+async def test_metas_30_second_limit_leaves_the_plan_good_and_says_so(graph, monkeypatch):
+    error = {"message": "HTTP Error: 400", "details": {"error": {"code": 613, "message": "limit"}}}
+    plan, refused = await _apply_when_the_tool_answers(graph, monkeypatch, error)
+    assert "still good" in refused["note"] and "30 seconds" in refused["note"]
+    again = _j(await apply_mutation_plan(plan_id=plan["plan_id"], confirmation_token=plan["confirmation_token"], meta_access_token="tok-A"))
+    assert again["state"] == "applied" and len(graph.real_posts) == 1
+
+
+@pytest.mark.parametrize("error, message", [
+    ("Budget must be more than 0", "Budget must be more than 0"),  # a tool's own refusal is plain text
+    ({"message": "no", "details": "text"}, "no"),
+    ({"message": "no", "details": {"error": {"code": 100}}}, "no"),
+])
+async def test_any_other_refusal_at_apply_says_the_tool_refuses(graph, monkeypatch, error, message):
+    _, refused = await _apply_when_the_tool_answers(graph, monkeypatch, error)
+    assert refused["message"] == message and "now refuses" in refused["note"]
