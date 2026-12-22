@@ -153,7 +153,7 @@ The server then shows as **Running** under the app's developer settings.
 
 ## Advanced Environment Variables
 
-Beyond the core auth variables above, the server reads four optional knobs:
+Beyond the core auth variables above, the server reads five optional knobs:
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -161,6 +161,7 @@ Beyond the core auth variables above, the server reads four optional knobs:
 | `META_ADS_DISABLE_CALLBACK_SERVER` | unset | Set to any value to disable the local OAuth callback server (token/OAuth login flows will error instead of opening a port). |
 | `META_MCP_DR_CAMPAIGN_SCAN_LIMIT` | `10` | Number of ad accounts whose campaigns are scanned by `search_web_content` research queries. |
 | `META_MCP_DISABLE_DELIVERY_FALLBACK` | `1` | Set to `0` to let `estimate_audience_size` fall back to the `delivery_estimate` edge when `reachestimate` returns an error. |
+| `META_MEDIA_ROOT` | unset | Local installs only: the one folder `upload_ad_image_asset` and `upload_ad_video_asset` may read files from, given as paths relative to it. Absolute paths, `..` and links leading out are refused. Unset means no local files; send images as base64. Never read in HTTP mode. |
 
 ## Tool Coverage (78 tools)
 

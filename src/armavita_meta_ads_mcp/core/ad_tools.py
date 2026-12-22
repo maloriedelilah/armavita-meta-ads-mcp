@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,6 +17,7 @@ from mcp.server.fastmcp import Image
 from . import empties, money, status_policy
 from . import http_mode
 from . import image_limits
+from . import media_root
 from .graph_client import McpToolError, make_api_request, meta_api_tool
 from .graph_constants import graph_major
 from .mcp_runtime import mcp_server
@@ -910,6 +912,27 @@ def _normalize_uploaded_images_payload(payload: Dict[str, Any], ad_account_id: s
     }
 
 
+_IMAGE_HASH = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+async def _copy_ad_image(ad_account_id: str, source_ad_account_id: Any, source_image_hash: Any, token: Optional[str]) -> str:
+    """ADS-300, from upstream: Meta copies an image between ad accounts by hash (`copy_from`)."""
+    if not source_ad_account_id or not source_image_hash:
+        return _json({"error": "Copying needs both 'source_ad_account_id' and 'source_image_hash'."})
+    source_digits = _normalize_ad_account_id(str(source_ad_account_id)).removeprefix("act_")
+    destination = _normalize_ad_account_id(ad_account_id)
+    image_hash = str(source_image_hash).strip()
+    if not source_digits.isdigit():
+        return _json({"error": "source_ad_account_id must be an ad account ID like act_1234567890 (or just the digits)."})
+    if not _IMAGE_HASH.match(image_hash):
+        return _json({"error": "source_image_hash must be an image hash from list_ad_images on the source account."})
+    if destination == f"act_{source_digits}":
+        return _json({"error": "The image is already in that account; use its hash directly."})
+    copy_from = json.dumps({"source_account_id": source_digits, "hash": image_hash})
+    response = await make_api_request(f"{destination}/adimages", token, {"copy_from": copy_from}, method="POST")
+    return _json(_normalize_uploaded_images_payload(response, destination, image_hash))
+
+
 @mcp_server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
 @meta_api_tool
 async def upload_ad_image_asset(
@@ -918,17 +941,33 @@ async def upload_ad_image_asset(
     image_file_path: Optional[str] = None,
     image_source_url: Optional[str] = None,
     name: Optional[str] = None,
+    source_ad_account_id: Optional[str] = None,
+    source_image_hash: Optional[str] = None,
 ) -> str:
-    """Upload an image to the account's ad-image library and return its hash.
+    """Add an image to the account's ad-image library and return its hash.
 
-    Provide exactly one source: a local `image_file_path` or a remote
-    `image_source_url`. The returned image hash is used in creative specs.
+    Provide exactly one source:
+    - `image_file_path`: the image as base64 or a data URL. On a local install it may
+      instead be a path relative to the META_MEDIA_ROOT folder (absolute paths and '..'
+      are refused, and with no folder set local files are off).
+    - `image_source_url`: a public image URL (local installs only).
+    - `source_ad_account_id` with `source_image_hash`: copy an image already in another
+      ad account you can reach (its hash from list_ad_images). Meta copies it; nothing is
+      downloaded or re-encoded.
+    The returned image hash is used in creative specs.
     """
     if not ad_account_id:
         return _json({"error": "No account ID provided"})
 
-    if not image_file_path and not image_source_url:
-        return _json({"error": "Provide either 'image_file_path' (data URL or base64) or 'image_source_url'"})
+    copying = bool(source_ad_account_id or source_image_hash)
+    sources = sum(1 for given in (image_file_path, image_source_url, copying) if given)
+    if sources != 1:
+        return _json({
+            "error": "Provide exactly one source: 'image_file_path' (base64 or a data URL), "
+            "'image_source_url', or 'source_ad_account_id' with 'source_image_hash'."
+        })
+    if copying:
+        return await _copy_ad_image(ad_account_id, source_ad_account_id, source_image_hash, meta_access_token)
     if http_mode.is_enabled() and image_source_url:
         # ADS-51: the server never fetches a caller-chosen URL in HTTP mode.
         return _json({"error": http_mode.UPLOAD_BASE64_ONLY})
@@ -951,14 +990,21 @@ async def upload_ad_image_asset(
                     "image/gif": ".gif",
                 }.get(mime_type, ".png")
                 inferred_name = f"upload{extension}"
-        elif not http_mode.is_enabled() and os.path.isfile(image_file_path):
+        elif not http_mode.is_enabled() and media_root.looks_like_path(image_file_path):
             # ADS-50: in HTTP mode the host's filesystem is never read; the value is base64.
+            # ADS-300: on a local install, only files inside META_MEDIA_ROOT.
             try:
-                encoded_image = base64.b64encode(image_limits.read_capped(image_file_path, image_limits.MAX_IMAGE_BYTES)).decode("utf-8")
+                local_path = media_root.resolve(image_file_path)
+            except media_root.MediaRefused as exc:
+                return _json({"error": str(exc)})
+            try:
+                encoded_image = base64.b64encode(image_limits.read_capped(local_path, image_limits.MAX_IMAGE_BYTES)).decode("utf-8")
             except image_limits.ImageRejected:
                 return _json({"error": image_limits.TOO_LARGE})
+            except OSError:
+                return _json({"error": "No readable file at that path under META_MEDIA_ROOT."})
             if not inferred_name:
-                inferred_name = os.path.basename(image_file_path)
+                inferred_name = os.path.basename(local_path)
         else:
             encoded_image = image_file_path.strip()
             if not inferred_name:
@@ -1076,7 +1122,11 @@ async def upload_ad_video_asset(
     title: Optional[str] = None,
     description: Optional[str] = None,
 ) -> str:
-    """Upload a video to the ad account video library."""
+    """Upload a video to the ad account video library.
+
+    Give `video_source_url` (a public link Meta fetches) or, on a local install,
+    `video_file_path` relative to the META_MEDIA_ROOT folder.
+    """
     if not ad_account_id:
         return _json({"error": "No account ID provided"})
     if not video_file_path and not video_source_url:
@@ -1091,10 +1141,17 @@ async def upload_ad_video_asset(
 
     if video_source_url:
         api_payload["file_url"] = video_source_url
-    elif video_file_path and os.path.isfile(video_file_path):
+    elif video_file_path:
+        # ADS-300: on a local install, only files inside META_MEDIA_ROOT, as for images.
+        try:
+            local_path = media_root.resolve(video_file_path)
+        except media_root.MediaRefused as exc:
+            return _json({"error": str(exc).replace("image", "video").replace("Image", "Video")})
         # ADS-62: the file is sent in one request, so it's read into memory; cap it first.
         try:
-            video_bytes = image_limits.read_capped(video_file_path, image_limits.MAX_VIDEO_FILE_BYTES)
+            video_bytes = image_limits.read_capped(local_path, image_limits.MAX_VIDEO_FILE_BYTES)
+        except OSError:
+            return _json({"error": "No readable file at that path under META_MEDIA_ROOT."})
         except image_limits.ImageRejected:
             return _json(
                 {
@@ -1102,7 +1159,7 @@ async def upload_ad_video_asset(
                     "Host it at a public URL and pass video_source_url, so Meta fetches it."
                 }
             )
-        files = {"source": (os.path.basename(video_file_path), video_bytes, "video/mp4")}
+        files = {"source": (os.path.basename(local_path), video_bytes, "video/mp4")}
     else:
         return _json({"error": "video_file_path must be a readable local file path"})
 
