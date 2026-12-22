@@ -12,10 +12,10 @@ Ported from upstream's src/previews.rs and src/ad_engagement.rs (branch rust, 32
   an Instagram account's media, partner media for partnership ads, and one Instagram or
   Threads media item.
 
-Left out for now: reading a Facebook Page's posts, photos and videos, and uploading
-unpublished Page media (upstream's upload_page_ad_media). Both need a Page access token and
-Page permissions the hosted connector doesn't request, the same question that parked
-ADS-293, so they wait on Malorie's call. Deleting media isn't ported (Malorie, Dec 17).
+A Facebook Page's posts, photos and videos need a Page access token, so they're in
+page_asset_tools.py (ADS-312). Uploading unpublished Page media (upstream's
+upload_page_ad_media) waits for ADS-307's human gate. Deleting media isn't ported
+(Malorie, Dec 17).
 """
 
 import json
@@ -173,15 +173,14 @@ async def read_ad_assets(
     - "instagram_media_detail": one Instagram media item (`media_id`).
     - "threads_ad_media": one Threads media item (`media_id`).
 
-    A Facebook Page's own posts, photos and videos aren't read here yet: they need a Page
-    token this connector doesn't hold.
+    For a Facebook Page's own posts, photos and videos, use read_page_assets.
     """
     key = str(target or "").strip().lower()
     if key in PAGE_TARGETS:
         return _refuse(
-            "Reading a Facebook Page's posts, photos, videos or Page-linked Instagram accounts needs a "
-            "Page access token, which this connector doesn't hold. Use ad_account_instagram_accounts for "
-            "the Instagram accounts an ad account can run as."
+            "This tool doesn't use a Page access token. For a Page's posts, photos or videos use "
+            "read_page_assets, and for the Instagram accounts an ad account can run as use "
+            "ad_account_instagram_accounts."
         )
     if key not in ASSET_TARGETS:
         return _refuse(f"target must be one of: {', '.join(ASSET_TARGETS)}.")
