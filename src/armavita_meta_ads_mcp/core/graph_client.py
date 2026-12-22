@@ -11,7 +11,7 @@ import functools
 import json
 import os
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -125,6 +125,13 @@ def _normalize_request_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any
     payload: Dict[str, Any] = _remap_graph_keys(dict(params or {}))
     for key in [k for k in payload if str(k).lower() in ("access_token", "meta_access_token")]:
         payload.pop(key)
+    # ADS-299: an offset-paged edge hands out "offset:N" as its next_cursor.
+    cursor = payload.get("after")
+    if isinstance(cursor, str) and cursor.startswith(OFFSET_CURSOR_PREFIX):
+        offset = cursor[len(OFFSET_CURSOR_PREFIX):]
+        if offset.isdigit():
+            payload.pop("after")
+            payload["offset"] = int(offset)
     normalized: Dict[str, Any] = {}
     for key, value in payload.items():
         if isinstance(value, (dict, list)):
@@ -132,6 +139,61 @@ def _normalize_request_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any
         else:
             normalized[key] = value
     return normalized
+
+
+OFFSET_CURSOR_PREFIX = "offset:"
+MAX_CURSOR_CHARS = 2048
+
+
+def _next_cursor(paging: Dict[str, Any]) -> Optional[str]:
+    """The cursor for the next page, only when Meta says there is one."""
+    link = paging.get("next")
+    if not isinstance(link, str) or not link:
+        return None
+    cursors = paging.get("cursors")
+    cursor = cursors.get("after") if isinstance(cursors, dict) else None
+    if not cursor:
+        query = parse_qs(urlsplit(link).query)
+        if query.get("after"):
+            cursor = query["after"][0]
+        elif query.get("offset") and query["offset"][0].isdigit():
+            cursor = OFFSET_CURSOR_PREFIX + query["offset"][0]
+    if not isinstance(cursor, str) or not cursor or len(cursor) > MAX_CURSOR_CHARS:
+        return None
+    return cursor
+
+
+def _strip_paging_links(value: Any) -> Any:
+    """Drop Meta's paging URLs anywhere in a payload; cursors stay (ADS-299)."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if key == "paging" and isinstance(item, dict):
+                out[key] = {k: _strip_paging_links(v) for k, v in item.items() if k not in ("next", "previous")}
+            else:
+                out[key] = _strip_paging_links(item)
+        return out
+    if isinstance(value, list):
+        return [_strip_paging_links(item) for item in value]
+    return value
+
+
+def _normalize_paging(payload: Any) -> Any:
+    """ADS-299: a list reply carries `next_cursor`, never Meta's paging URLs.
+
+    Pass `next_cursor` back as `page_cursor` with the same arguments to get the next page.
+    No `next_cursor` means this is the last page. Nested edges keep their cursors but lose
+    their URLs too, since a URL carries the Graph version, the query and possibly more.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    paging = payload.get("paging")
+    out = _strip_paging_links({k: v for k, v in payload.items() if k != "paging"})
+    if isinstance(paging, dict):
+        next_cursor = _next_cursor(paging)
+        if next_cursor:
+            out["next_cursor"] = next_cursor
+    return out
 
 
 def _sanitize_url(raw_url: str) -> str:
@@ -258,7 +320,7 @@ async def make_api_request(
                 _log_rate_headers(response.headers, endpoint)
                 response.raise_for_status()
                 try:
-                    return _sanitize_response_payload(response.json())
+                    return _normalize_paging(_sanitize_response_payload(response.json()))
                 except json.JSONDecodeError:
                     return {"text_response": response.text, "status_code": response.status_code}
 
