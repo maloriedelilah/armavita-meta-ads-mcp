@@ -100,6 +100,7 @@ EXPECTED_V1_TOOLS = {
     "generate_creative_previews",
     "read_ad_assets",
     "read_page_assets",
+    "read_ad_comments",
     "query_targeting",
     "read_ad_rules",
     "manage_ad_rules",
