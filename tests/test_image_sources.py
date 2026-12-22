@@ -162,3 +162,11 @@ async def test_the_source_account_goes_through_the_account_id_guard(root):
     raw, api = await _upload(source_ad_account_id="act_2/adimages", source_image_hash="abc")
     api.assert_not_called()
     assert "ad account ID" in _err(raw)
+
+
+async def test_a_path_on_another_drive_is_refused_not_raised(root):
+    # Windows: commonpath raises ValueError across drives (Errata's Low on ADS-300).
+    with patch.object(media_root.os.path, "commonpath", side_effect=ValueError("different drives")):
+        raw, api = await _upload(image_file_path="campaign/cover.png")
+    api.assert_not_called()
+    assert "outside META_MEDIA_ROOT" in _err(raw)

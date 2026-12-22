@@ -109,6 +109,8 @@ Minimal MCP server registration (JSON format used by many clients):
 }
 ```
 
+The token comes only from the server's side: `META_ACCESS_TOKEN` here, the `--login` cache, or (in HTTP mode) the request's `Authorization` header. No tool takes it as an argument, so it never passes through the conversation; a `meta_access_token` argument is refused.
+
 OAuth mode (no direct token in config):
 
 ```json

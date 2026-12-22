@@ -13,7 +13,7 @@ Each request carries **two credentials**, both in headers:
 
 In HTTP mode:
 
-- **The Meta token is per request.** It comes only from the `Authorization` header. It is never cached or written anywhere. `META_ACCESS_TOKEN`, the `--login` cache and the app credentials are all ignored. A `meta_access_token` tool argument is refused.
+- **The Meta token is per request.** It comes only from the `Authorization` header. It is never cached or written anywhere. `META_ACCESS_TOKEN`, the `--login` cache and the app credentials are all ignored. A `meta_access_token` tool argument is refused (in every mode since ADS-301), and no tool's schema shows it.
 - **The token only travels in the header.** It's sent to Graph only in the `Authorization` header, never in a URL or form body.
 - **The host is never exposed.** Nothing reads or writes the host's files, and nothing fetches a URL the caller chose:
   - `search_web_content`, `read_web_content` and `export_ad_image_file` aren't offered;

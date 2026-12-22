@@ -20,16 +20,25 @@ from .auth_state import login as login_auth
 from .media_helpers import log_startup_config, logger
 
 
+TOKEN_ARGUMENT = "meta_access_token"
+TOKEN_ARGUMENT_REFUSED_LOCAL = (
+    "meta_access_token is not accepted as a tool argument, so a token never passes through "
+    "the conversation. This server reads the token itself: from `armavita-meta-ads-mcp --login`, "
+    "or from META_ACCESS_TOKEN in its environment. Call the tool again without it."
+)
+
+
 class _ArmavitaFastMCP(FailuresAreErrors):
     """FastMCP with two guards on calls that come from the client.
 
     Unknown arguments are refused in every mode: the SDK would otherwise ignore them
     and run the tool as if they hadn't been sent (ADS-57).
 
-    In HTTP mode a Meta token must arrive only in the request's Authorization
-    header. A token passed as the `meta_access_token` tool argument would have
-    travelled through the agent's context and transcript, so it is refused for
-    every tool. Tool-to-tool calls inside the server don't pass through here.
+    A Meta token never arrives as a tool argument (ADS-301, in every mode): in HTTP mode
+    it comes only in the request's Authorization header, and locally from --login or the
+    environment. A token passed as `meta_access_token` would have travelled through the
+    agent's context and transcript, so it is refused for every tool, and no tool's schema
+    shows it. Tool-to-tool calls inside the server don't pass through here.
 
     An empty value ("", spaces, [] or {}) in an optional argument means "not given"
     (ADS-61, ADS-96). Padding clients fill every unused field that way, and Graph takes it as
@@ -39,7 +48,28 @@ class _ArmavitaFastMCP(FailuresAreErrors):
     left alone.
     """
 
+    async def list_tools(self):
+        """ADS-301: no tool shows `meta_access_token`. The parameter stays in the Python
+        signatures for tool-to-tool calls inside the server, but clients never see it."""
+        tools = await super().list_tools()
+        for tool in tools:
+            schema = dict(tool.inputSchema or {})
+            properties = dict(schema.get("properties") or {})
+            if TOKEN_ARGUMENT in properties:
+                properties.pop(TOKEN_ARGUMENT)
+                schema["properties"] = properties
+                if isinstance(schema.get("required"), list):
+                    schema["required"] = [r for r in schema["required"] if r != TOKEN_ARGUMENT]
+                tool.inputSchema = schema
+        return tools
+
     async def call_tool(self, name: str, arguments: dict[str, Any]):
+        # ADS-301: in every mode the token comes from the server's side, never a tool argument.
+        arguments = dict(arguments or {})
+        if TOKEN_ARGUMENT in arguments:
+            if arguments[TOKEN_ARGUMENT] is not None and not empties.is_empty(arguments[TOKEN_ARGUMENT]):
+                raise ToolError(http_mode.TOKEN_ARGUMENT_REFUSED if http_mode.is_enabled() else TOKEN_ARGUMENT_REFUSED_LOCAL)
+            arguments.pop(TOKEN_ARGUMENT)  # a padding client's "" or null means "not given"
         if http_mode.is_enabled():
             problem = http_mode.argument_problem(arguments or {})
             if problem:

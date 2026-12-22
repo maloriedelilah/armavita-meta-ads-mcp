@@ -24,3 +24,19 @@ atexit.register(shutil.rmtree, _FAKE_HOME, ignore_errors=True)
 
 def pytest_report_header(config):
     return f"HOME for this run: {_FAKE_HOME}"
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def server_token(monkeypatch):
+    """ADS-301: clients can't pass meta_access_token, so tests that call tools through the
+    MCP layer get their token the way the server does, from its own side."""
+    from armavita_meta_ads_mcp.core import auth_state
+
+    async def _token():
+        return "token"
+
+    monkeypatch.setattr(auth_state, "get_current_access_token", _token)
+    return "token"

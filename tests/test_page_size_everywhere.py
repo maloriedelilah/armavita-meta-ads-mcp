@@ -19,12 +19,15 @@ from armavita_meta_ads_mcp.core.mcp_runtime import _import_tool_modules, mcp_ser
 _import_tool_modules()
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 def _call(arguments):
     async def run():
         async with create_connected_server_and_client_session(mcp_server._mcp_server) as client:
             with patch.object(campaign_tools, "make_api_request", new_callable=AsyncMock) as api:
                 api.return_value = {"data": []}
-                result = await client.call_tool("list_campaigns", {"ad_account_id": "act_1", "meta_access_token": "t", **arguments})
+                result = await client.call_tool("list_campaigns", {"ad_account_id": "act_1", **arguments})
                 return result, api
 
     return asyncio.run(run())

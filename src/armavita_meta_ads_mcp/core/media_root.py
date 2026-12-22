@@ -50,7 +50,11 @@ def resolve(relative_path: str) -> str:
         raise MediaRefused("Image paths can't contain '..'.")
 
     real = os.path.realpath(os.path.join(root, path))
-    if os.path.commonpath([root, real]) != root:
+    try:
+        inside = os.path.commonpath([root, real]) == root
+    except ValueError:  # Windows: a link to another drive has no common path (Errata's Low, ADS-85)
+        inside = False
+    if not inside:
         raise MediaRefused("That path leads outside META_MEDIA_ROOT (through a link), so it's refused.")
     try:
         mode = os.stat(real).st_mode

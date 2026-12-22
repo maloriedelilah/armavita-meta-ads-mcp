@@ -23,6 +23,9 @@ _PATCH = "armavita_meta_ads_mcp.core.targeting_check_tools.make_api_request"
 _RealAsyncClient = httpx.AsyncClient
 
 
+
+pytestmark = pytest.mark.usefixtures("server_token")
+
 async def _q(**kwargs):
     with patch(_PATCH, new_callable=AsyncMock) as api:
         api.return_value = {"data": []}
@@ -105,7 +108,7 @@ def test_through_mcp_it_is_one_get_with_json_encoded_lists():
             ):
                 return await client.call_tool(
                     "query_targeting",
-                    {"meta_access_token": "t", "ad_account_id": "123", "operation": "validate", "id_list": ["6003139266461"]},
+                    {"ad_account_id": "123", "operation": "validate", "id_list": ["6003139266461"]},
                 )
 
     result = asyncio.run(run())
