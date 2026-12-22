@@ -27,6 +27,7 @@ review on ADS-292:
 
 import hashlib
 import hmac
+import inspect
 import json
 import re
 import secrets
@@ -85,6 +86,25 @@ def _find(plan_id: Any, token: str, now: float) -> Optional[Dict[str, Any]]:
     if plan is None or not hmac.compare_digest(plan["owner"], _owner(token)):
         return None
     return plan
+
+
+def _argument_problem(tool: str, arguments: Dict[str, Any]) -> Optional[str]:
+    """Which arguments the tool doesn't take or still needs, or None (ADS-86)."""
+    parameters = inspect.signature(PLANNABLE[tool]).parameters
+    takes = [name for name in parameters if name != "meta_access_token"]
+    # Quoted and cut short: these names come from the caller.
+    unknown = [repr(str(name)[:64]) for name in arguments if name not in takes][:10]
+    if unknown:
+        return f"{tool} doesn't take {', '.join(unknown)}. It takes: {', '.join(takes)}."
+    missing = [name for name in takes if parameters[name].default is inspect.Parameter.empty and name not in arguments]
+    return f"{tool} needs {', '.join(missing)}." if missing else None
+
+
+def _change_limited(error: Dict[str, Any]) -> bool:
+    """Meta's #613: one change to an object every 30 seconds. A recent dry run can trip it."""
+    details = error.get("details")
+    graph = details.get("error") if isinstance(details, dict) else None
+    return isinstance(graph, dict) and graph.get("code") == 613
 
 
 async def _dry_run(tool: Callable[..., Any], arguments: Dict[str, Any], token: str) -> Dict[str, Any]:
@@ -146,6 +166,10 @@ async def build_mutation_plan(
         return _refuse("arguments must be plain JSON.")
     if len(json.dumps(frozen)) > MAX_ARGUMENT_CHARS:
         return _refuse(f"arguments are over {MAX_ARGUMENT_CHARS} characters as JSON.")
+
+    problem = _argument_problem(name, frozen)
+    if problem:
+        return _refuse(problem, planned=False)
 
     now = time.time()
     _purge(now)
@@ -256,7 +280,15 @@ async def apply_mutation_plan(plan_id: str, confirmation_token: str, meta_access
     reply = check["reply"]
     if isinstance(reply, dict) and "error" in reply:
         plan["state"] = "ready"
-        return json.dumps({"error": {**reply["error"], "write_outcome": "not_sent", "note": "The tool now refuses this change; nothing was sent."}}, indent=2)
+        # A tool's own refusal can be plain text; Meta's is an object.
+        error = reply["error"] if isinstance(reply["error"], dict) else {"message": str(reply["error"])}
+        note = (
+            "Meta allows one change to an object every 30 seconds, and a recent plan build can count. Nothing "
+            "was sent and this plan is still good: wait 30 seconds and apply it again."
+            if _change_limited(error)
+            else "The tool now refuses this change; nothing was sent."
+        )
+        return json.dumps({"error": {**error, "write_outcome": "not_sent", "note": note}}, indent=2)
     if _single_update(check["writes"]) or check["writes"][0]["endpoint"] != plan["target"] or check["writes"][0]["params"] != plan["payload"]:
         plan["state"] = "ready"
         return _refuse("The tool would now send a different request than the plan shows, so nothing was sent. Build the plan again.", write_outcome="not_sent")

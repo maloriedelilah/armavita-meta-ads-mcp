@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""ADS-294: read and edit budget schedules under create's guards; never delete."""
+"""ADS-294, ADS-318: read and stop budget schedules. Meta has no edit, so neither do we."""
 
 import json
 import sys
@@ -85,71 +85,24 @@ async def test_read_refusals_send_nothing(kwargs, says):
     api.assert_not_awaited()
 
 
-# --- editing ------------------------------------------------------------------------------------
+# --- no editing ------------------------------------------------------------------------------------
 
 def _current(start, end):
     return {"id": "555", "time_start": _iso(start), "time_end": _iso(end)}
 
 
-async def test_update_an_upcoming_schedule_reads_it_then_posts_only_the_change():
-    start, end = NOW + 2 * HOUR, NOW + 6 * HOUR
-    raw, api = await _run(manage_budget_schedules, replies=[_current(start, end), {"success": True}],
-                          action="update", schedule_id="555", budget_value=1500, budget_value_type="absolute",
-                          time_start=NOW + HOUR, time_end=NOW + 5 * HOUR)
-    assert json.loads(raw) == {"success": True}
-    read, write = api.await_args_list
-    assert read.args[0] == "555" and read.kwargs["method"] == "GET"
-    assert write.args[0] == "555" and write.kwargs["method"] == "POST"
-    assert write.args[2] == {"budget_value": 1500, "budget_value_type": "ABSOLUTE", "time_start": NOW + HOUR, "time_end": NOW + 5 * HOUR}
-
-
-async def test_running_schedule_can_move_its_end_keeping_its_start():
-    start = NOW - HOUR
-    raw, api = await _run(manage_budget_schedules, replies=[_current(start, NOW + HOUR), {"success": True}],
-                          action="update", schedule_id="555", time_start=start, time_end=NOW + 4 * HOUR)
-    assert json.loads(raw) == {"success": True}
-    assert api.await_args_list[1].args[2] == {"time_start": start, "time_end": NOW + 4 * HOUR}
-
-
-async def test_running_schedule_amount_only_change_is_allowed():
-    raw, api = await _run(manage_budget_schedules, replies=[_current(NOW - HOUR, NOW + HOUR), {"success": True}],
-                          action="update", schedule_id="555", budget_value=150, budget_value_type="MULTIPLIER")
-    assert json.loads(raw) == {"success": True}
-
-
-@pytest.mark.parametrize("current, kwargs, says", [
-    # An ended schedule isn't changed.
-    (_current(NOW - 6 * HOUR, NOW - HOUR), {"budget_value": 100, "budget_value_type": "ABSOLUTE"}, "already ended"),
-    # A running one keeps its start, and its end stays ahead and 3 hours from the start.
-    (_current(NOW - HOUR, NOW + HOUR), {"time_start": NOW + HOUR, "time_end": NOW + 5 * HOUR}, "can't move"),
-    (_current(NOW - HOUR, NOW + HOUR), {"time_start": NOW - HOUR, "time_end": NOW - 60}, "still be ahead"),
-    (_current(NOW - 600, NOW + HOUR), {"time_start": NOW - 600, "time_end": NOW + 600}, "at least 3 hours"),
-    # An upcoming one gets create's window checks.
-    (_current(NOW + HOUR, NOW + 5 * HOUR), {"time_start": NOW - 3600, "time_end": NOW + 4 * HOUR}, "in the past"),
-    (_current(NOW + HOUR, NOW + 5 * HOUR), {"time_start": NOW + HOUR, "time_end": NOW + 2 * HOUR}, "at least 3 hours"),
-    (_current(NOW + HOUR, NOW + 5 * HOUR), {"time_start": (NOW + HOUR) * 1000, "time_end": (NOW + 5 * HOUR) * 1000}, "milliseconds"),
-    # A schedule whose times can't be read isn't touched.
-    ({"id": "555", "time_start": "soon", "time_end": "later"}, {"budget_value": 100, "budget_value_type": "ABSOLUTE"}, "current times"),
-    ({"error": {"message": "nope"}}, {"budget_value": 100, "budget_value_type": "ABSOLUTE"}, "read the schedule first"),
-])
-async def test_update_refusals_after_reading_send_no_write(current, kwargs, says):
-    raw, api = await _run(manage_budget_schedules, replies=[current], action="update", schedule_id="555", **kwargs)
-    assert _says(_err(raw), says)
-    assert api.await_count == 1  # the read only
+async def test_an_edit_is_refused_before_any_call_and_says_what_to_do():
+    raw, api = await _run(manage_budget_schedules, action="update", schedule_id="555")
+    assert "no longer lets" in _err(raw) and "create_campaign_budget_schedule" in _err(raw)
+    api.assert_not_awaited()
 
 
 @pytest.mark.parametrize("kwargs, says", [
-    ({"action": "delete"}, "action must be one of"),
-    ({"action": "stop", "budget_value": 1, "budget_value_type": "ABSOLUTE"}, "only schedule_id"),
-    ({"action": "update", "schedule_id": "act_1", "budget_value": 1, "budget_value_type": "ABSOLUTE"}, BAD_ID),
-    ({"action": "update"}, "Nothing to change"),
-    ({"action": "update", "budget_value": 100}, "together"),
-    ({"action": "update", "time_start": NOW + HOUR}, "together"),
-    ({"action": "update", "budget_value": 0, "budget_value_type": "ABSOLUTE"}, "more than 0"),
-    ({"action": "update", "budget_value": -5, "budget_value_type": "ABSOLUTE"}, "more than 0"),
-    ({"action": "update", "budget_value": 100, "budget_value_type": "PERCENT"}, "ABSOLUTE or MULTIPLIER"),
+    ({"action": "delete"}, 'must be "stop"'),
+    ({"action": ""}, 'must be "stop"'),
+    ({"action": "stop", "schedule_id": "act_1"}, BAD_ID),
 ])
-async def test_update_refusals_before_any_call(kwargs, says):
+async def test_refusals_before_any_call(kwargs, says):
     kwargs.setdefault("schedule_id", "555")
     raw, api = await _run(manage_budget_schedules, **kwargs)
     assert _says(_err(raw), says)
@@ -176,6 +129,8 @@ async def test_stop_works_on_a_running_schedule():
 @pytest.mark.parametrize("current, says", [
     # A campaign's id: Graph refuses the schedule fields, so nothing is deleted.
     ({"error": {"message": "(#100) Tried accessing nonexisting field (budget_value_type)"}}, "couldn't be read as a budget schedule"),
+    # An error alongside what looks like a schedule: still an error.
+    ({**_current(NOW + HOUR, NOW + 5 * HOUR), "budget_value_type": "ABSOLUTE", "error": {"message": "partial"}}, "couldn't be read as a budget schedule"),
     # Something that answers but isn't a schedule.
     ({"id": "555", "name": "My campaign"}, "couldn't be read as a budget schedule"),
     ({"id": "555", "budget_value_type": "DAILY", "time_start": _iso(NOW), "time_end": _iso(NOW + HOUR)}, "couldn't be read as a budget schedule"),
