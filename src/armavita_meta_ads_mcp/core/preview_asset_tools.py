@@ -20,7 +20,7 @@ upload_page_ad_media) waits for ADS-307's human gate. Deleting media isn't porte
 
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from mcp.types import ToolAnnotations
 
@@ -30,6 +30,7 @@ from .mcp_runtime import mcp_server
 MAX_DRAFT_CHARS = 20_000
 MAX_PREVIEW_BODY = 20_000
 MAX_PREVIEWS = 8
+MAX_PROMOTED_READS = 10  # of 100 Pages each; past that the reply says it stopped
 _ACCOUNT = re.compile(r"^(act_)?(\d+)$")
 _NUMERIC = re.compile(r"^\d+$")
 _FORMAT = re.compile(r"^[A-Z0-9_]{3,64}$")
@@ -67,6 +68,55 @@ def _account(value: Any) -> Optional[str]:
 def _numeric(value: Any) -> Optional[str]:
     text = str(value or "").strip()
     return text if _NUMERIC.match(text) else None
+
+
+async def _page_linked_accounts(account: str, token: Optional[str]) -> Tuple[List[Dict[str, Any]], Any]:
+    """The Instagram accounts linked to the Pages this ad account promotes, and what went wrong, if anything.
+
+    Meta keeps these apart from act_<id>/instagram_accounts, which came back empty for an account
+    whose ads run as its Page's Instagram account (ADS-317). The field takes the member's own token.
+    """
+    rows: List[Dict[str, Any]] = []
+    params: Dict[str, Any] = {"fields": "id,name,instagram_business_account{id,username}", "page_size": 100}
+    for _ in range(MAX_PROMOTED_READS):
+        payload = await make_api_request(f"{account}/promote_pages", token, params, method="GET")
+        pages = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(pages, list) or payload.get("error"):
+            return rows, (payload.get("error") if isinstance(payload, dict) else None) or "Meta's reply couldn't be read."
+        for page in pages:
+            linked = page.get("instagram_business_account") if isinstance(page, dict) else None
+            if isinstance(linked, dict) and linked.get("id"):
+                rows.append({"id": str(linked["id"]), "username": linked.get("username"), "page_id": page.get("id"), "page_name": page.get("name")})
+        if not payload.get("next_cursor"):
+            return rows, None
+        params = {**params, "page_cursor": payload["next_cursor"]}
+    return rows, f"{account} promotes too many Pages to read them all."
+
+
+async def _instagram_accounts(account: str, token: Optional[str], fields: str, page_size: int, page_cursor: str) -> Dict[str, Any]:
+    """Every Instagram account the ad account can run as: linked to a Page, or assigned to the account."""
+    params: Dict[str, Any] = {"fields": fields, "page_size": page_size}
+    if page_cursor:
+        params["page_cursor"] = page_cursor
+    assigned = await make_api_request(f"{account}/instagram_accounts", token, params, method="GET")
+    if page_cursor:  # the linked ones all came with the first page
+        return assigned
+    rows, problem = await _page_linked_accounts(account, token)
+    out: Dict[str, Any] = {"data": rows}
+    not_read = {"linked_to_pages": problem} if problem else {}
+    extra = assigned.get("data") if isinstance(assigned, dict) else None
+    if isinstance(extra, list) and not assigned.get("error"):
+        seen = {row["id"] for row in rows}
+        rows.extend(row for row in extra if not (isinstance(row, dict) and str(row.get("id")) in seen))
+        if assigned.get("next_cursor"):
+            out["next_cursor"] = assigned["next_cursor"]
+    else:
+        not_read["assigned_to_ad_account"] = (assigned.get("error") if isinstance(assigned, dict) else None) or "Meta's reply couldn't be read."
+    if len(not_read) == 2 and not rows:
+        return {"error": not_read}
+    if not_read:
+        out["not_read"] = not_read
+    return out
 
 
 def _previews(payload: Any) -> Any:
@@ -169,6 +219,8 @@ async def read_ad_assets(
 
     `target`:
     - "ad_account_instagram_accounts": the Instagram accounts `ad_account_id` can run ads as.
+      One with a `page_id` is linked to that Page, and its ads must use the same Page.
+      `not_read` means part of the list couldn't be read, so it may be incomplete.
     - "instagram_media": an Instagram account's media (`instagram_user_id`), to run as an ad.
     - "partnership_media": partner media `instagram_user_id` may use in partnership ads,
       with whether permission is in place.
@@ -195,6 +247,9 @@ async def read_ad_assets(
     if not node:
         what = "an ad account id like act_1234567890" if arg == "ad_account_id" else "a numeric id"
         return _refuse(f"{arg} must be {what}.")
+    if key == "ad_account_instagram_accounts":
+        payload = await _instagram_accounts(node, meta_access_token, fields, int(page_size), page_cursor)
+        return json.dumps(payload if "error" in payload else {**payload, "notice": ASSET_NOTICE}, indent=2)
     params: Dict[str, Any] = {"fields": fields}
     if single:
         if page_cursor:

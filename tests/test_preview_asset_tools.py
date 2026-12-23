@@ -102,7 +102,6 @@ async def test_preview_refusals_send_nothing(kwargs, says):
 # --- assets -------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("target, kwargs, endpoint, single", [
-    ("ad_account_instagram_accounts", {"ad_account_id": "899497882591196"}, f"{ACCT}/instagram_accounts", False),
     ("instagram_media", {"instagram_user_id": "1789"}, "1789/media", False),
     ("partnership_media", {"instagram_user_id": "1789"}, "1789/branded_content_advertisable_medias", False),
     ("instagram_media_detail", {"media_id": "555"}, "555", True),
@@ -114,6 +113,69 @@ async def test_each_asset_lookup_reads_its_edge(target, kwargs, endpoint, single
     params = api.await_args.args[2]
     assert ("page_size" in params) is (not single) and params["fields"].startswith("id,")
     assert json.loads(raw) == {"data": [], "notice": ASSET_NOTICE}
+
+
+# --- the Instagram accounts an ad account can run as (ADS-317) ------------------------------------
+
+LINKED = {"id": "777", "name": "My Page", "instagram_business_account": {"id": "1784", "username": "me"}}
+ROW = {"id": "1784", "username": "me", "page_id": "777", "page_name": "My Page"}
+NO = {"error": {"message": "(#10) no permission"}}
+
+
+async def _accounts(linked, assigned, **kwargs):
+    """Each argument is the replies its edge gives, in order."""
+    replies = {f"{ACCT}/promote_pages": list(linked), f"{ACCT}/instagram_accounts": list(assigned)}
+    with patch(_PATCH, new_callable=AsyncMock) as api:
+        api.side_effect = lambda path, *a, **k: replies[path].pop(0)
+        raw = await read_ad_assets(target="ad_account_instagram_accounts", ad_account_id="899497882591196", meta_access_token="t", **kwargs)
+    assert all(c.args[1] == "t" and c.kwargs["method"] == "GET" for c in api.await_args_list)
+    return json.loads(raw), [(c.args[0].split("/")[1], c.args[2]) for c in api.await_args_list]
+
+
+async def test_an_instagram_account_linked_through_a_page_is_found():
+    """Malorie's account, Dec 23: the ad account's own list is empty, and her Page has the account."""
+    out, calls = await _accounts([{"data": [LINKED, {"id": "778", "name": "No Instagram"}]}], [{"data": []}])
+    assert out == {"data": [ROW], "notice": ASSET_NOTICE}
+    assert dict(calls)["promote_pages"]["fields"] == "id,name,instagram_business_account{id,username}"
+
+
+async def test_both_lists_are_merged_and_each_account_comes_once():
+    out, _ = await _accounts([{"data": [LINKED]}], [{"data": [{"id": "1784", "username": "me"}, {"id": "9", "username": "other"}], "next_cursor": "N"}])
+    assert out["data"] == [ROW, {"id": "9", "username": "other"}] and out["next_cursor"] == "N" and "not_read" not in out
+
+
+async def test_a_later_page_reads_only_the_ad_accounts_own_list():
+    out, calls = await _accounts([], [{"data": [{"id": "9"}]}], page_cursor="N", page_size=5)
+    assert out["data"] == [{"id": "9"}] and calls == [("instagram_accounts", {"fields": "id,username", "page_size": 5, "page_cursor": "N"})]
+
+
+async def test_every_promoted_page_is_read():
+    out, calls = await _accounts([{"data": [], "next_cursor": "P2"}, {"data": [LINKED]}], [{"data": []}])
+    assert out["data"] == [ROW] and calls[-1][1]["page_cursor"] == "P2" and "not_read" not in out
+
+
+UNREADABLE = "Meta's reply couldn't be read."
+
+
+@pytest.mark.parametrize("linked, assigned, not_read, rows", [
+    ([NO], [{"data": [{"id": "9"}]}], {"linked_to_pages": NO["error"]}, [{"id": "9"}]),
+    ([{**NO, "data": [LINKED]}], [{"data": []}], {"linked_to_pages": NO["error"]}, []),
+    (["nonsense"], [{"data": []}], {"linked_to_pages": UNREADABLE}, []),
+    ([{"data": [LINKED], "next_cursor": "P2"}, NO], [{"data": []}], {"linked_to_pages": NO["error"]}, [ROW]),
+    ([{"data": [LINKED], "next_cursor": "P"}] + [{"data": [], "next_cursor": "P"}] * 20, [{"data": []}],
+     {"linked_to_pages": f"{ACCT} promotes too many Pages to read them all."}, [ROW]),
+    ([{"data": [LINKED]}], [NO], {"assigned_to_ad_account": NO["error"]}, [ROW]),
+    ([{"data": [LINKED]}], [{**NO, "data": [{"id": "9"}]}], {"assigned_to_ad_account": NO["error"]}, [ROW]),
+    ([{"data": []}], ["nonsense"], {"assigned_to_ad_account": UNREADABLE}, []),
+])
+async def test_a_part_that_failed_is_named_so_a_short_list_never_looks_complete(linked, assigned, not_read, rows):
+    out, calls = await _accounts(linked, assigned)
+    assert out["data"] == rows and out["not_read"] == not_read and len(calls) <= 11
+
+
+async def test_when_neither_can_be_read_its_an_error():
+    out, _ = await _accounts([NO], [NO])
+    assert set(out["error"]) == {"linked_to_pages", "assigned_to_ad_account"} and "data" not in out
 
 
 async def test_every_asset_reply_says_its_text_is_from_people_and_isnt_instructions():
