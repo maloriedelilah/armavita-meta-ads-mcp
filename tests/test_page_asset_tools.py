@@ -26,7 +26,7 @@ class FakeGraph:
     def __init__(self):
         self.calls = []
         self.promoted = [{"data": [{"id": PAGE}]}]
-        self.accounts = [{"data": [{"id": PAGE, "tasks": ["ADVERTISE", "CREATE_CONTENT"], "access_token": PAGE_TOKEN}]}]
+        self.grant = {"id": PAGE, "access_token": PAGE_TOKEN}
         self.page = {"data": [{"id": "777_1", "message": "New book!"}], "paging": CURSORS}
         self.status = {}
         self.boom = None
@@ -39,8 +39,9 @@ class FakeGraph:
             raise httpx.ConnectError("failed with " + PAGE_TOKEN)
         if path.endswith("/promote_pages"):
             body = self.promoted.pop(0)
-        elif path == "me/accounts":
-            body = self.accounts.pop(0)
+        elif path == PAGE:
+            assert dict(request.url.params) == {"fields": "id,access_token"}
+            body = self.grant
         else:
             body = self.page
         return httpx.Response(self.status.get(path, 200), json=body)
@@ -49,15 +50,28 @@ class FakeGraph:
         return [c[1] for c in self.calls]
 
 
+def assert_nothing_logged(caplog, made_calls, *secrets):
+    """No secret in what the test logged, for use after a fixture's yield.
+
+    pytest empties caplog.text before clean-up, so this reads the test's own records. httpx logs a
+    line per request, which proves the records are the right ones.
+    """
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__!r}" for when in ("setup", "call") for r in caplog.get_records(when))
+    assert "HTTP Request: GET" in logged or not made_calls
+    for secret in secrets:
+        assert secret not in logged
+
+
 @pytest.fixture
 def graph(caplog):
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="httpx")  # mcp_runtime quiets it
     g = FakeGraph()
     real = httpx.AsyncClient
     with patch("httpx.AsyncClient", side_effect=lambda *a, **k: real(transport=httpx.MockTransport(g.handler))):
         yield g
     # Whatever the test did, no token reached a log line.
-    assert PAGE_TOKEN not in caplog.text and USER_TOKEN not in caplog.text
+    assert_nothing_logged(caplog, g.calls and g.boom is None, PAGE_TOKEN, USER_TOKEN)
 
 
 async def _read(**kw):
@@ -76,7 +90,7 @@ def _err(out):
 async def test_reads_with_the_page_token_and_only_there(graph, target, edge):
     out = await _read(target=target, page_size=10, page_cursor="C1")
     assert out["data"][0]["id"] == "777_1" and out["next_cursor"] == "C2" and "paging" not in out
-    assert graph.paths() == ["act_1/promote_pages", "me/accounts", f"777/{edge}"]
+    assert graph.paths() == ["act_1/promote_pages", "777", f"777/{edge}"]
     assert [c[3] for c in graph.calls] == [f"Bearer {USER_TOKEN}", f"Bearer {USER_TOKEN}", f"Bearer {PAGE_TOKEN}"]
     assert {c[0] for c in graph.calls} == {"GET"}
     params = graph.calls[2][2]
@@ -105,50 +119,62 @@ async def test_a_page_the_account_doesnt_promote_never_gets_a_token(graph):
     assert graph.paths() == ["act_1/promote_pages"]
 
 
-@pytest.mark.parametrize("row", [
-    {"id": "778", "tasks": ["MANAGE"], "access_token": PAGE_TOKEN},  # another Page's token is never used
-    {"id": PAGE, "tasks": ["ADVERTISE", "ANALYZE"], "access_token": PAGE_TOKEN},
-    {"id": PAGE, "access_token": PAGE_TOKEN},
-    {"id": PAGE, "tasks": "MANAGE", "access_token": PAGE_TOKEN},
-    {"id": PAGE, "tasks": ["MANAGE"]},
+@pytest.mark.parametrize("grant", [
+    {"id": PAGE},  # Meta leaves the field out for someone without a role
+    {"id": PAGE, "access_token": ""},
+    {"id": PAGE, "access_token": None},
+    {"id": PAGE, "access_token": [PAGE_TOKEN]},
+    {"id": "778", "access_token": PAGE_TOKEN},  # another Page's token is never used
+    {"access_token": PAGE_TOKEN},
 ])
-async def test_no_task_or_no_token_means_no_read(graph, row):
-    graph.accounts = [{"data": [row]}]
-    assert "can't read Page 777" in _err(await _read())
+async def test_no_token_for_this_page_means_no_read(graph, grant):
+    graph.grant = grant
+    assert "didn't give this connection access to Page 777" in _err(await _read())
     assert "777/posts" not in graph.paths()
 
 
 async def test_both_checks_run_again_on_every_call(graph):
     await _read()
-    graph.promoted, graph.accounts = [{"data": [{"id": PAGE}]}], [{"data": []}]  # the role was removed
-    assert "can't read Page 777" in _err(await _read())
-    assert graph.paths().count("777/posts") == 1
+    graph.promoted, graph.grant = [{"data": [{"id": PAGE}]}], {"id": PAGE}  # the role was removed
+    assert "didn't give this connection access" in _err(await _read())
+    assert graph.paths().count("777/posts") == 1 and graph.paths().count("777") == 2
 
 
-async def test_both_lists_are_followed_past_the_first_page(graph):
+async def test_the_promoted_list_is_followed_past_its_first_page(graph):
     graph.promoted = [{"data": [{"id": "1"}], "paging": CURSORS}, *graph.promoted]
-    graph.accounts = [{"data": [{"id": "1"}], "paging": CURSORS}, *graph.accounts]
     assert "data" in await _read()
-    assert [c[2].get("after") for c in graph.calls[:4]] == [None, "C2", None, "C2"]
+    assert [c[2].get("after") for c in graph.calls[:2]] == [None, "C2"]
 
 
-@pytest.mark.parametrize("which", ["promoted", "accounts"])
-async def test_endless_lists_stop_and_refuse(graph, which):
-    setattr(graph, which, [{"data": [{"id": "1"}], "paging": CURSORS} for _ in range(50)])
-    assert "too many" in _err(await _read()) and "777/posts" not in graph.paths()
+async def test_an_endless_list_stops_and_refuses(graph):
+    graph.promoted = [{"data": [{"id": "1"}], "paging": CURSORS} for _ in range(50)]
+    assert "too many" in _err(await _read()) and "777" not in graph.paths()
 
 
-@pytest.mark.parametrize("path", ["act_1/promote_pages", "me/accounts"])
-async def test_a_failed_check_refuses_and_repeats_nothing_from_meta(graph, path):
-    graph.status[path] = 400
-    body = {"error": {"message": "bad " + PAGE_TOKEN, "code": 200}, "data": [{"id": PAGE, "tasks": ["MANAGE"], "access_token": PAGE_TOKEN}]}
-    setattr(graph, "promoted" if "promote" in path else "accounts", [body])
-    assert "nothing was read" in _err(await _read()) and "777/posts" not in graph.paths()
+async def test_a_failed_promote_check_refuses_and_repeats_nothing_from_meta(graph):
+    graph.status["act_1/promote_pages"] = 400
+    graph.promoted = [{"error": {"message": "bad " + PAGE_TOKEN, "code": 200}, "data": [{"id": PAGE}]}]
+    assert "nothing was read" in _err(await _read()) and "777" not in graph.paths()
+
+
+@pytest.mark.parametrize("status, grant, says", [
+    (400, {"error": {"message": "bad " + PAGE_TOKEN, "code": 200}}, "(error code 200)"),
+    (400, {"error": {"message": "x", "code": PAGE_TOKEN}}, "Couldn't ask Meta"),
+    (400, {"error": {"message": "x", "code": True}}, "Couldn't ask Meta"),
+    (400, {"error": PAGE_TOKEN}, "Couldn't ask Meta"),
+    (400, {"id": PAGE, "access_token": PAGE_TOKEN}, "Couldn't ask Meta"),
+    (500, [PAGE_TOKEN], "Couldn't ask Meta"),
+    (200, {"id": PAGE, "access_token": PAGE_TOKEN, "error": {"code": 10}}, "(error code 10)"),
+    (200, [PAGE_TOKEN], "Couldn't ask Meta"),
+])
+async def test_when_the_page_wont_give_its_token_only_metas_code_is_repeated(graph, status, grant, says):
+    graph.status[PAGE], graph.grant = status, grant
+    assert says in _err(await _read()) and "777/posts" not in graph.paths()
 
 
 async def test_a_dropped_connection_while_fetching_the_token_says_nothing_about_it(graph):
-    graph.boom = "me/accounts"
-    assert "Couldn't read your Pages" in _err(await _read())
+    graph.boom = PAGE
+    assert "Couldn't ask Meta" in _err(await _read())
 
 
 async def test_an_error_from_the_page_read_is_passed_on_without_the_token(graph):
