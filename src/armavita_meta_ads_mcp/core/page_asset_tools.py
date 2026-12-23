@@ -8,12 +8,15 @@ The lock-down is ours (Malorie, Dec 21; Errata's conditions, Confluence 114 #814
 
 - A Page token can publish and delete. PAGE_READS below is the boundary: every Page-token call
   is a GET to one of its paths with its fields, and no caller text reaches either.
-- The Page token is fetched from me/accounts on every call with the member's own token, so
-  revoking that one ends this too. It stays in read_page_assets' local scope: never an argument,
-  a result, an error, a log line or a cache.
-- A Page is usable only if the member can work on it (me/accounts, with a task that Meta's Page
-  feed reference accepts) and the named ad account promotes it (promote_pages). Both are read
-  every time, so losing either takes effect at once.
+- The Page token is asked of the Page itself on every call, with the member's own token, so
+  revoking that one ends this too. It stays in the calling tool's local scope: never an argument,
+  a result, an error, a log line or a cache. (me/accounts isn't used: it can leave out a Page the
+  member runs ads from; seen live Dec 22, ADS-327.)
+- A Page is usable only if Meta gives this member its token, and, when the caller names the Page,
+  only if the named ad account promotes it (promote_pages). Both are read every time, so losing
+  either takes effect at once.
+- That is enough for reading. A tool that hides or replies must also require the MODERATE task
+  (Errata, ADS-327).
 """
 
 import json
@@ -33,10 +36,12 @@ PAGE_READS: Dict[str, Tuple[str, str, Dict[str, str]]] = {
     "photos": ("photos", "id,name,created_time,link", {"type": "uploaded"}),
     "videos": ("videos", "id,title,description,created_time,length", {"type": "uploaded"}),
 }
-# Meta's Page feed reference: the person must be able to do one of these on the Page.
-READ_TASKS = frozenset({"CREATE_CONTENT", "MANAGE", "MODERATE"})
 MAX_PAGE_SIZE = 100  # Meta's own cap on Page feed reads
-MAX_LOOKUP_PAGES = 10  # 1,000 Pages; past that we say so instead of looping
+MAX_LOOKUP_PAGES = 10  # 1,000 promoted Pages; past that we say so instead of looping
+NO_ACCESS = (
+    "Meta didn't give this connection access to Page {page}. You need a role on the Page, and the Page "
+    "must be one you allowed when you made the Meta token."
+)
 _ACCOUNT = re.compile(r"(?:act_)?([0-9]+)")
 _NUMERIC = re.compile(r"[0-9]+")
 
@@ -65,38 +70,33 @@ async def _account_promotes(account: str, page_id: str, user_token: str) -> bool
     raise _LookupFailed(f"{account} promotes too many Pages to check, so nothing was read from the Page.")
 
 
-async def _page_credential(page_id: str, user_token: str) -> Tuple[Optional[str], frozenset]:
-    """The Page's token and the member's tasks on it, straight from me/accounts.
+async def _page_credential(page_id: str, user_token: str) -> Optional[str]:
+    """The Page's token, asked of the Page itself, or None if Meta doesn't give this member one.
 
     make_api_request redacts access_token from every reply, on purpose, so this one call is made
-    here. Nothing from the reply or the exception leaves except the return value.
+    here. Nothing from the reply or the exception leaves except the return value and, when Meta
+    refuses, its numeric error code.
     """
-    params = {"fields": "id,tasks,access_token", "limit": "100"}
     headers = {"User-Agent": graph_client.USER_AGENT, "Authorization": f"Bearer {user_token}"}
-    failed = _LookupFailed("Couldn't read your Pages from Meta, so nothing was read from the Page.")
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        for _ in range(MAX_LOOKUP_PAGES):
-            try:
-                response = await client.get(f"{graph_client.META_GRAPH_API_BASE}/me/accounts", params=params, headers=headers)
-                payload = response.json() if response.status_code == 200 else None
-            except (httpx.HTTPError, ValueError):
-                raise failed from None
-            rows = payload.get("data") if isinstance(payload, dict) else None
-            if not isinstance(rows, list):
-                raise failed
-            for row in rows:
-                if isinstance(row, dict) and str(row.get("id")) == page_id:
-                    token, tasks = row.get("access_token"), row.get("tasks")
-                    return (
-                        token if isinstance(token, str) and token else None,
-                        frozenset(str(t) for t in tasks) if isinstance(tasks, list) else frozenset(),
-                    )
-            paging = payload.get("paging") if isinstance(payload.get("paging"), dict) else {}
-            cursors = paging.get("cursors") if isinstance(paging.get("cursors"), dict) else {}
-            if not paging.get("next") or not cursors.get("after"):
-                return None, frozenset()
-            params = {**params, "after": str(cursors["after"])}
-    raise _LookupFailed("You manage too many Pages to check, so nothing was read from the Page.")
+    failed = _LookupFailed(f"Couldn't ask Meta for access to Page {page_id}, so nothing was read from it.")
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                f"{graph_client.META_GRAPH_API_BASE}/{page_id}", params={"fields": "id,access_token"}, headers=headers
+            )
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise failed from None
+    if response.status_code != 200 or not isinstance(payload, dict) or payload.get("error"):
+        error = payload.get("error") if isinstance(payload, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        if isinstance(code, int) and not isinstance(code, bool):
+            raise _LookupFailed(f"Meta didn't allow this connection to use Page {page_id} (error code {code}), so nothing was read from it.")
+        raise failed
+    token = payload.get("access_token")
+    if str(payload.get("id")) != page_id or not isinstance(token, str) or not token:
+        return None
+    return token
 
 
 @mcp_server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
@@ -111,8 +111,7 @@ async def read_page_assets(
 ) -> str:
     """List a Facebook Page's own posts, photos or videos, to run one as an ad. Read-only.
 
-    `target`: "posts", "photos" or "videos". `page_id` must be a Page you can post on or
-    moderate, and `ad_account_id` an ad account that promotes it (list_account_pages helps
+    `target`: "posts", "photos" or "videos". `page_id` must be a Page you have a role on, and `ad_account_id` an ad account that promotes it (list_account_pages helps
     find both). A post's `id` is what a creative takes as `object_story_id`.
 
     `page_size` is at most 100. Pass a reply's `next_cursor` back as `page_cursor` for more.
@@ -134,14 +133,11 @@ async def read_page_assets(
     try:
         if not await _account_promotes(account, page, meta_access_token):
             return _refuse(f"{account} doesn't promote Page {page}, so it can't be read through it.")
-        page_token, tasks = await _page_credential(page, meta_access_token)
+        page_token = await _page_credential(page, meta_access_token)
     except _LookupFailed as exc:
         return _refuse(str(exc))
-    if page_token is None or not tasks & READ_TASKS:
-        return _refuse(
-            f"You can't read Page {page} with this connection. It needs content, moderation or full "
-            "access to the Page, and the Page must be one this connection was allowed to use."
-        )
+    if page_token is None:
+        return _refuse(NO_ACCESS.format(page=page))
 
     edge, fields, extra = PAGE_READS[key]
     params: Dict[str, Any] = {"fields": fields, **extra, "page_size": int(page_size)}

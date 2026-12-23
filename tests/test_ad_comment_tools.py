@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_page_asset_tools import CURSORS, PAGE, PAGE_TOKEN, USER_TOKEN, FakeGraph
+from test_page_asset_tools import assert_nothing_logged, CURSORS, PAGE, PAGE_TOKEN, USER_TOKEN, FakeGraph
 
 from armavita_meta_ads_mcp.core import ad_comment_tools as ac
 from armavita_meta_ads_mcp.core import http_mode
@@ -33,7 +33,6 @@ class Graph(FakeGraph):
     def __init__(self):
         super().__init__()
         self.ad = {"id": AD, "account_id": "1", "creative": {"id": "8", "effective_object_story_id": STORY}}
-        self.accounts = [{"data": [{"id": PAGE, "tasks": ["MODERATE"], "access_token": PAGE_TOKEN}]}]
         self.page = {"data": [_row()], "paging": CURSORS}
 
     def handler(self, request):
@@ -46,12 +45,12 @@ class Graph(FakeGraph):
 @pytest.fixture
 def graph(caplog, monkeypatch):
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="httpx")
     monkeypatch.setattr(http_mode, "is_enabled", lambda: True)
     g, real = Graph(), httpx.AsyncClient
     with patch("httpx.AsyncClient", side_effect=lambda *a, **k: real(transport=httpx.MockTransport(g.handler))):
         yield g
-    for secret in (PAGE_TOKEN, USER_TOKEN, "SENTINEL", "Comment 1"):
-        assert secret not in caplog.text
+    assert_nothing_logged(caplog, g.calls, PAGE_TOKEN, USER_TOKEN, "SENTINEL", "Comment 1")
 
 
 async def _read(token=USER_TOKEN, **kw):
@@ -68,10 +67,10 @@ def _err(out):
 
 async def test_reads_the_ads_own_post_with_the_page_token_only_there(graph):
     out = await _read(page_size=10, page_cursor="C1")
-    assert graph.paths() == [AD, "act_1/promote_pages", "me/accounts", f"{STORY}/comments"]
+    assert graph.paths() == [AD, PAGE, f"{STORY}/comments"]
     assert {c[0] for c in graph.calls} == {"GET"}
-    assert [c[3] for c in graph.calls] == [f"Bearer {USER_TOKEN}"] * 3 + [f"Bearer {PAGE_TOKEN}"]
-    params = graph.calls[3][2]
+    assert [c[3] for c in graph.calls] == [f"Bearer {USER_TOKEN}"] * 2 + [f"Bearer {PAGE_TOKEN}"]
+    params = graph.calls[2][2]
     assert params == {"fields": ac.COMMENT_FIELDS, "filter": "stream", "order": "reverse_chronological", "limit": "10", "after": "C1"}
     (c,) = out["comments"]
     assert c.pop("commenter").startswith("commenter-")
@@ -86,7 +85,6 @@ async def test_a_local_install_reads_nothing(graph, monkeypatch):
 
 
 async def _labels(graph, *authors, token=USER_TOKEN, ad=AD):
-    graph.promoted, graph.accounts = [{"data": [{"id": PAGE}]}], [{"data": [{"id": PAGE, "tasks": ["MODERATE"], "access_token": PAGE_TOKEN}]}]
     graph.page = {"data": [_row(i, a) for i, a in enumerate(authors)]}
     return [c["commenter"] for c in (await _read(token=token))["comments"]]
 
@@ -146,12 +144,16 @@ async def test_an_ad_without_a_facebook_post_says_so(graph, creative):
     assert "no Facebook post" in _err(await _read()) and graph.paths() == [AD]
 
 
-async def test_a_page_the_account_doesnt_promote_or_the_member_cant_moderate_is_refused(graph):
-    graph.promoted = [{"data": []}]
-    assert "doesn't promote" in _err(await _read())
-    graph.promoted, graph.accounts = [{"data": [{"id": PAGE}]}], [{"data": [{"id": PAGE, "tasks": ["CREATE_CONTENT", "MANAGE"], "access_token": PAGE_TOKEN}]}]
-    assert "permission to moderate" in _err(await _read())
-    assert f"{STORY}/comments" not in graph.paths()
+async def test_a_page_meta_wont_give_the_member_is_refused(graph):
+    graph.grant = {"id": PAGE}
+    assert "didn't give this connection access to Page 777" in _err(await _read())
+    assert graph.paths() == [AD, PAGE]
+
+
+async def test_the_page_is_the_one_graph_names_for_the_ad(graph):
+    graph.ad["creative"]["effective_object_story_id"] = "888_9"  # the fake only grants Page 777
+    assert "didn't give this connection access to Page 888" in _err(await _read())
+    assert graph.paths() == [AD, "888"]
 
 
 async def test_metas_refusal_is_passed_on(graph):
@@ -179,6 +181,6 @@ async def test_never_more_comments_than_the_screen_takes(graph):
 
 
 async def test_a_page_lookup_that_fails_is_a_plain_refusal(graph):
-    graph.status["me/accounts"] = 500
-    refusal = ac._refuse("Couldn't read your Pages from Meta, so nothing was read from the Page.")
+    graph.status[PAGE], graph.grant = 500, {}
+    refusal = ac._refuse("Couldn't ask Meta for access to Page 777, so nothing was read from it.")
     assert await _read() == json.loads(refusal) and f"{STORY}/comments" not in graph.paths()
