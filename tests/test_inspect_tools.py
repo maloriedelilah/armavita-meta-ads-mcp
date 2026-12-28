@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from armavita_meta_ads_mcp.core import graph_client, inspect_tools
+from armavita_meta_ads_mcp.core import graph_client, id_validation, inspect_tools
 from armavita_meta_ads_mcp.core.inspect_tools import inspect_ad_object
 from armavita_meta_ads_mcp.core.mcp_runtime import _import_tool_modules, mcp_server
 
@@ -166,9 +166,9 @@ def test_kinds_match_upstream():
 
 
 def test_every_personal_data_edge_is_refused_before_any_call():
-    for edge in sorted(inspect_tools.PERSONAL_DATA_EDGES):
+    for edge in sorted(id_validation.PERSONAL_DATA_EDGES | id_validation.PERSONAL_CONTENT_FIELDS):
         out, api = asyncio.run(_inspect(kind="ad", object_id="1", fields=[edge]))
-        assert "personal data" in out["error"], edge
+        assert "personal data" in out["error"]["message"], edge
         api.assert_not_awaited()
 
 
