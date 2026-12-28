@@ -108,8 +108,8 @@ async def list_insights(
 ) -> str:
     """Fetch insights for an account, campaign, ad set, or ad.
 
-    Pass `fields` to request custom metrics (including names from
-    `list_ad_custom_derived_metrics`). Defaults to a standard performance bundle.
+    Pass `fields` to choose the metrics: names with commas between, letters, digits and "_" only.
+    Meta refuses a name with a space in it. Defaults to a standard performance bundle.
 
     `time_increment` splits the date range into rows: 1 gives one row per day (each row has
     date_start and date_stop), 7 one per week, any whole number of days from 1 to 90;

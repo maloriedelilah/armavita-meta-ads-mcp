@@ -33,8 +33,8 @@ async def list_ad_custom_derived_metrics(
 ) -> str:
     """List custom derived metrics defined on an ad account.
 
-    Custom derived metrics are user-defined formulas (e.g., custom ROAS variants)
-    that can then be requested as fields on `list_insights`.
+    Custom derived metrics are user-defined formulas (e.g., custom ROAS variants).
+    Meta may answer that the field doesn't exist (seen on one account, Dec 28, 2026).
     """
     normalized = _normalize_account(ad_account_id)
     if not normalized:

@@ -125,11 +125,21 @@ async def test_a_local_install_does_nothing(graph, monkeypatch):
     assert graph.calls == graph.sent == []
 
 
+async def test_the_attachment_is_asked_for_and_its_media_address_isnt_compared(graph):
+    graph.comment["attachment"] = {"type": "photo", "target": {"id": "61"}, "media": {"image": {"src": "https://a.example/1"}}}
+    plan = await _build()
+    assert "attachment{type,target{id}}" in graph.calls[-1][2]["fields"]
+    graph.comment["attachment"]["media"]["image"]["src"] = "https://a.example/2"
+    assert "error" not in await _check(plan["plan_id"])
+
+
 @pytest.mark.parametrize("change", [
     {"message": "TEXT-SENTINEL hated it"}, {"is_hidden": True}, {"created_time": "2026-12-22T10:00:01+0000"},
     {"from": {"id": "PSID-SENTINEL-2"}}, {"from": None},
+    {"attachment": {"type": "video", "target": {"id": "61"}}}, {"attachment": {"type": "photo", "target": {"id": "62"}}}, {"attachment": None},
 ])
 async def test_a_comment_that_changed_is_never_acted_on(graph, change):
+    graph.comment["attachment"] = {"type": "photo", "target": {"id": "61"}}
     plan = await _build()
     graph.comment.update(change)
     assert (await _check(plan["plan_id"]))["error"] == cp.CHANGED
