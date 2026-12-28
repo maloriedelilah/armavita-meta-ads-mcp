@@ -23,7 +23,7 @@ import hashlib
 import hmac
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from mcp.types import ToolAnnotations
@@ -115,6 +115,33 @@ def _comment(row: Dict[str, Any], page_id: str, ad_id: str, user_token: str) -> 
     }
 
 
+class AdPost(NamedTuple):
+    """An ad's own Facebook post, and this call's token for its Page. Never stored, never returned."""
+
+    story: str
+    page: str
+    page_token: str
+    ad_name: str
+
+
+async def _ad_post(ad: str, user_token: str) -> AdPost:
+    """The post Graph names for the ad, never one the caller names. Raises _LookupFailed."""
+    found = await make_api_request(ad, user_token, {"fields": "id,name,account_id,creative{id,effective_object_story_id}"}, method="GET")
+    creative = found.get("creative") if isinstance(found, dict) else None
+    account = str(found.get("account_id") or "") if isinstance(found, dict) else ""
+    if not isinstance(found, dict) or found.get("error") or str(found.get("id")) != ad or not _NUMERIC.fullmatch(account):
+        raise _LookupFailed(f"Couldn't read ad {ad} with this connection, so no comments were read.")
+    story = str(creative.get("effective_object_story_id") or "") if isinstance(creative, dict) else ""
+    match = _STORY.fullmatch(story)
+    if not match:
+        raise _LookupFailed(f"Ad {ad} has no Facebook post, so it has no Facebook comments to read.")
+    page = match.group(1)
+    page_token = await _page_credential(page, user_token)
+    if page_token is None:
+        raise _LookupFailed(NO_ACCESS.format(page=page))
+    return AdPost(story, page, page_token, found["name"] if isinstance(found.get("name"), str) else "")
+
+
 @mcp_server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
 @meta_api_tool
 async def read_ad_comments(
@@ -142,23 +169,11 @@ async def read_ad_comments(
     if not 1 <= int(page_size) <= MAX_COMMENTS:
         return _refuse(f"page_size must be from 1 to {MAX_COMMENTS}.")
 
-    found = await make_api_request(ad, meta_access_token, {"fields": "id,account_id,creative{id,effective_object_story_id}"}, method="GET")
-    creative = found.get("creative") if isinstance(found, dict) else None
-    account = str(found.get("account_id") or "") if isinstance(found, dict) else ""
-    if not isinstance(found, dict) or found.get("error") or str(found.get("id")) != ad or not _NUMERIC.fullmatch(account):
-        return _refuse(f"Couldn't read ad {ad} with this connection, so no comments were read.")
-    story = str(creative.get("effective_object_story_id") or "") if isinstance(creative, dict) else ""
-    match = _STORY.fullmatch(story)
-    if not match:
-        return _refuse(f"Ad {ad} has no Facebook post, so it has no Facebook comments to read.")
-    page = match.group(1)
-
     try:
-        page_token = await _page_credential(page, meta_access_token)
+        post = await _ad_post(ad, meta_access_token)
     except _LookupFailed as exc:
         return _refuse(str(exc))
-    if page_token is None:
-        return _refuse(NO_ACCESS.format(page=page))
+    story, page, page_token = post.story, post.page, post.page_token
 
     params: Dict[str, Any] = {
         "fields": COMMENT_FIELDS, "filter": "stream", "order": "reverse_chronological", "page_size": int(page_size),
