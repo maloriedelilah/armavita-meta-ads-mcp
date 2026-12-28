@@ -69,6 +69,7 @@ from .inspect_tools import inspect_ad_object
 from .mutation_plan_tools import apply_mutation_plan, build_mutation_plan, discard_mutation_plan, get_mutation_plan
 from .label_tools import change_ad_labels, manage_ad_label
 from .ad_comment_tools import read_ad_comments
+from .comment_plan_tools import apply_comment_plan, build_comment_plan, check_comment_plan
 from .page_asset_tools import read_page_assets
 from .preview_asset_tools import generate_creative_previews, read_ad_assets
 from .targeting_check_tools import query_targeting
@@ -184,6 +185,9 @@ __all__ = [
     "read_ad_assets",
     "read_page_assets",
     "read_ad_comments",
+    "build_comment_plan",
+    "check_comment_plan",
+    "apply_comment_plan",
     "query_targeting",
     "read_ad_rules",
     "manage_ad_rules",
