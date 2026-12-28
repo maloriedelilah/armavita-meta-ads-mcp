@@ -2,8 +2,10 @@
 
 """ADS-316: read_ad_comments. Own ads only, no commenter identities, no Page token anywhere."""
 
+import hashlib
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -74,6 +76,7 @@ async def test_reads_the_ads_own_post_with_the_page_token_only_there(graph):
     assert params == {"fields": ac.COMMENT_FIELDS, "filter": "stream", "order": "reverse_chronological", "limit": "10", "after": "C1"}
     (c,) = out["comments"]
     assert c.pop("commenter").startswith("commenter-")
+    assert re.fullmatch(r"comment-[0-9a-f]{8}", c.pop("comment"))
     assert c == {"id": "9_1", "text": "Comment 1", "created_time": "2026-12-22T10:00:00+0000", "likes": 2, "replies": 1,
                  "hidden": False, "reply_to": None, "link": "https://www.facebook.com/777/posts/9?comment_id=1"}
     assert out["next_cursor"] == "C2" and out["notice"] == ac.NOTICE and out["ad_id"] == AD
@@ -112,7 +115,7 @@ async def test_only_facebooks_own_https_links_are_passed_on(graph, url):
 
 
 async def test_nothing_meta_adds_to_a_row_comes_through(graph):
-    graph.page = {"data": [_row(message_tags=[{"name": "NAME-SENTINEL"}], parent={"id": "9_7", "from": {"name": "NAME-SENTINEL"}},
+    graph.page = {"data": [_row(message_tags=[{"name": "NAME-SENTINEL", "id": "PSID-SENTINEL"}], parent={"id": "9_7", "from": {"name": "NAME-SENTINEL"}},
                                 like_count="NAME-SENTINEL", message=["NAME-SENTINEL"]),
                            {"id": "PSID-SENTINEL", "message": "no usable id"}]}
     (c,) = (await _read())["comments"]
@@ -184,3 +187,47 @@ async def test_a_page_lookup_that_fails_is_a_plain_refusal(graph):
     graph.status[PAGE], graph.grant = 500, {}
     refusal = ac._refuse("Couldn't ask Meta for access to Page 777, so nothing was read from it.")
     assert await _read() == json.loads(refusal) and f"{STORY}/comments" not in graph.paths()
+
+
+async def test_a_comment_keeps_one_label_that_only_this_connection_can_make(graph):
+    graph.page = {"data": [_row(1), _row(2)]}
+    one, two = [c["comment"] for c in (await _read())["comments"]]
+    again, _ = [c["comment"] for c in (await _read())["comments"]]
+    assert one == again != two
+    assert ac._comment_label("9_1", USER_TOKEN) == one != ac._comment_label("9_1", "EAAotheruser000000000000")
+    assert hashlib.sha256(b"9_1").hexdigest()[:8] not in one
+    # Not the commenter's label for the same text: the two kinds use different keys.
+    assert one.split("-")[1] != ac._label(b"ad comment labels v1", "9_1", USER_TOKEN)
+
+
+T = ac.TAGGED
+
+
+@pytest.mark.parametrize("message, names, shown", [
+    ("Read this, NAME-SENTINEL!", ["NAME-SENTINEL"], f"Read this, {T}!"),
+    ("\U0001f600 NAME-SENTINEL & SENTINEL Two", ["NAME-SENTINEL", "SENTINEL Two"], f"\U0001f600 {T} & {T}"),
+    ("SENTINEL Ann Lee and SENTINEL Ann", ["SENTINEL Ann", "SENTINEL Ann Lee"], f"{T} and {T}"),
+    ("NAME-SENTINEL, NAME-SENTINEL", ["NAME-SENTINEL"], f"{T}, {T}"),
+    ("SENTINEL.* (x)", ["SENTINEL.* (x)"], T),
+    ("someone (SENTINEL)", ["someone", "SENTINEL"], f"{T} ({T})"),
+])
+async def test_people_tagged_in_a_comment_arent_named(graph, message, names, shown):
+    tags = [{"id": "PSID-SENTINEL", "name": n, "type": "user", "offset": 0, "length": len(n)} for n in names]
+    graph.page = {"data": [_row(message=message, message_tags=tags)]}
+    assert (await _read())["comments"][0]["text"] == shown
+    assert "message_tags" in graph.calls[-1][2]["fields"].split(",")  # Meta sends only what's asked for
+
+
+@pytest.mark.parametrize("tags", [
+    [{"id": "PSID-SENTINEL", "name": "NOT-THERE"}], [{"id": "PSID-SENTINEL"}], [{"name": ""}], [{"name": " "}], [{"name": 7}],
+    ["SENTINEL"], "SENTINEL", {"0": [{"name": "SENTINEL"}]}, [{"name": "SENTINEL"}, {"id": "9"}],
+])
+async def test_a_tag_that_cant_be_placed_hides_the_whole_text(graph, tags):
+    graph.page = {"data": [_row(message="Look at this SENTINEL", message_tags=tags)]}
+    assert (await _read())["comments"][0]["text"] == ac.TAGS_UNREADABLE
+
+
+@pytest.mark.parametrize("tags", [None, []])
+async def test_a_comment_without_tags_is_left_as_it_is(graph, tags):
+    graph.page = {"data": [_row(message="So, Fred and I loved it", message_tags=tags)]}
+    assert (await _read())["comments"][0]["text"] == "So, Fred and I loved it"
