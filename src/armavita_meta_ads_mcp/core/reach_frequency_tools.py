@@ -7,6 +7,7 @@
 import json
 from typing import Any, Dict, Optional
 
+from . import id_validation
 from .graph_client import make_api_request, meta_api_tool
 from .mcp_runtime import mcp_server
 from mcp.types import ToolAnnotations
@@ -80,10 +81,13 @@ async def read_reach_frequency_prediction(
 
     Defaults to a full field set covering status polling (`status`,
     `prediction_progress`, `reservation_status`) and the reach/budget curve.
-    Pass `fields` to request a custom subset.
+    Pass `fields` to pick from that set.
     """
     if not str(rf_prediction_id or "").strip():
         return _json({"error": "rf_prediction_id is required"})
+    stray = id_validation.fields_not_offered(fields, _RF_READ_FIELDS)
+    if stray:
+        return _json({"error": stray})
 
     payload = await make_api_request(
         str(rf_prediction_id).strip(),

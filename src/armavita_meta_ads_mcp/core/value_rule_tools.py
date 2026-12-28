@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 
+from . import id_validation
 from .graph_client import make_api_request, meta_api_tool
 from .mcp_runtime import mcp_server
 from mcp.types import ToolAnnotations
@@ -94,11 +95,15 @@ async def read_value_rule_set(
 
     With `include_rules` (default True) the set's `rules` edge is fetched too and
     returned under `rules`. Meta does not publish a stable field list for that
-    edge, so it is returned as Meta sends it.
+    edge, so it is returned as Meta sends it. `fields` can pick from: id, name, status,
+    product_type, is_default_setting.
     """
     rule_set_id = str(rule_set_id or "").strip()
     if not rule_set_id:
         return _json({"error": "rule_set_id is required"})
+    stray = id_validation.fields_not_offered(fields, _DEFAULT_FIELDS)
+    if stray:
+        return _json({"error": stray})
 
     payload = await make_api_request(
         rule_set_id,

@@ -279,6 +279,10 @@ async def make_api_request(
         # Backstop for ADS-53: never let ?, #, &, . or .. in an ID reshape the request.
         return {"error": {"message": path_problem}}
 
+    params_problem = id_validation.write_params_problem(params) if method != "GET" else None
+    if params_problem:
+        return {"error": {"message": params_problem, "write_outcome": "not_sent"}}
+
     captured = _plan_capture.get()
     if captured is not None and method != "GET":
         if method != "POST" or files:

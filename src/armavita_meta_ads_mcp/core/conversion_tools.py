@@ -6,7 +6,7 @@
 import json
 from typing import Any, Dict, List, Optional
 
-from . import empties
+from . import empties, id_validation
 from .graph_client import make_api_request, meta_api_tool
 from .mcp_runtime import mcp_server
 from mcp.types import ToolAnnotations
@@ -52,9 +52,12 @@ async def read_custom_conversion(
     meta_access_token: Optional[str] = None,
     fields: Optional[str] = None,
 ) -> str:
-    """Read a custom conversion by ID."""
+    """Read a custom conversion by ID. `fields` can pick from the ones returned by default."""
     if not custom_conversion_id:
         return _json({"error": "custom_conversion_id is required"})
+    stray = id_validation.fields_not_offered(fields, _DEFAULT_FIELDS)
+    if stray:
+        return _json({"error": stray})
 
     payload = await make_api_request(
         custom_conversion_id,

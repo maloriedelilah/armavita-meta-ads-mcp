@@ -4,6 +4,11 @@
 
 ### Security
 
+- **No tool lets a caller's `fields` reach people's comments or tokens (ADS-336, found by Errata).**
+  - `read_custom_conversion`, `read_value_rule_set` and `read_reach_frequency_prediction` sent any `fields` for any id. With a Page post's id, `comments{from,message}` asked for its comments, names included, around the comment switch and screen.
+  - Every tool's `fields` now goes through one check: simple names only (no braces or dots), and none that returns a credential or other people's personal data. That covers the list and insights tools and the ads archive too.
+  - Those three tools also send only the fields they know, whatever the id.
+  - A caller's own dict (a prediction, a product, a branded content permission) can no longer carry `method`, `ids`, `batch` or an unchecked `fields`, which Graph reads as instructions.
 - **The image builds with a locked, hash-checked build backend (ADS-233, Errata's L1 on ADS-230).**
   - Building the project used to fetch `hatchling` from PyPI, unpinned and unhashed, through build isolation.
   - Now `hatchling==1.33.0` is pinned in `build-system.requires` and in a non-default `build` dependency group, and locked in `uv.lock` with its dependencies.
