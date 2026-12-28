@@ -11,6 +11,7 @@ import json
 import sys
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -48,6 +49,9 @@ BAD = [
     "comments.limit(5)",
     "id,name,from",
     "message",
+    "text",
+    "Username",
+    "user",
     "parent",
     "comments\n",
     "adcreatives{effective_object_story_id}",
@@ -94,6 +98,13 @@ def test_plain_fields_still_go_through(name):
 
 
 @pytest.mark.parametrize("name", [name for name in TOOLS if name != "inspect_ad_object"])
+def test_a_stray_comma_or_space_is_dropped_before_it_is_sent(name):
+    # Meta refuses "spend,clicks," itself: 'Syntax error "Expected name."' (seen live, Dec 28).
+    _, sent = _call(name, **TOOLS[name], fields=" id, ,name,")
+    assert dict(parse_qsl(sent[0].url.query.decode() + "&" + sent[0].content.decode()))["fields"] == "id,name"
+
+
+@pytest.mark.parametrize("name", [name for name in TOOLS if name != "inspect_ad_object"])
 def test_the_default_fields_still_go_through(name):
     _, sent = _call(name, **TOOLS[name])
     assert sent
@@ -111,7 +122,7 @@ def test_fields_of_another_shape_are_refused(fields):
     assert id_validation.fields_problem(fields)
 
 
-@pytest.mark.parametrize("key", ["fields", "method", "Fields", " method ", "ids", "batch", "relative_url", "include_headers"])
+@pytest.mark.parametrize("key", ["fields", "method", "Fields", " method ", "ids", "batch", "relative_url", "include_headers", "ids[0]", "Method[]", "fields[0]", "batch.0"])
 @pytest.mark.parametrize(
     "tool, arguments, slot",
     [

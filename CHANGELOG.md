@@ -9,6 +9,11 @@
   - Every tool's `fields` now goes through one check: simple names only (no braces or dots), and none that returns a credential or other people's personal data. That covers the list and insights tools and the ads archive too.
   - Those three tools also send only the fields they know, whatever the id.
   - A caller's own dict (a prediction, a product, a branded content permission) can no longer carry `method`, `ids`, `batch` or an unchecked `fields`, which Graph reads as instructions.
+- **Follow-ups from the reviews of ADS-331 and ADS-336 (ADS-337).**
+  - A plan to hide or answer a comment is refused if its picture was swapped since, not only if its words changed.
+  - `read_ad_comments` says when a comment has something attached (`has_attachment`).
+  - `fields` can end in a comma. Meta refuses "spend,clicks,", so the empty name is dropped first.
+  - An Instagram comment's `text`, `username` and `user` are refused as fields too, and `ids[0]` counts as `ids` in a write.
 - **The image builds with a locked, hash-checked build backend (ADS-233, Errata's L1 on ADS-230).**
   - Building the project used to fetch `hatchling` from PyPI, unpinned and unhashed, through build isolation.
   - Now `hatchling==1.33.0` is pinned in `build-system.requires` and in a non-default `build` dependency group, and locked in `uv.lock` with its dependencies.

@@ -65,12 +65,17 @@ PERSONAL_DATA_EDGES = frozenset({
 # and read_ad_comments gives out comment ids, those of withheld comments included (ADS-336).
 PERSONAL_CONTENT_FIELDS = frozenset({
     "from", "to", "message", "message_tags", "with_tags", "admin_creator", "story", "story_tags",
-    "parent", "attachment", "attachments",
+    "parent", "attachment", "attachments", "text", "username", "user",  # the last three: an Instagram comment's
 })
 
 # Keys Graph reads as instructions about the request, not as data. No tool sends one in a write.
 # "fields" is another, but create_insights_job does send it, so its names are checked instead.
 _REQUEST_CONTROLS = frozenset({"method", "ids", "batch", "relative_url", "include_headers"})
+
+
+def tidy_fields(fields: str) -> str:
+    """``fields`` without spaces round the commas or empty names. Meta refuses "spend,clicks,"."""
+    return ",".join(name.strip() for name in fields.split(",") if name.strip())
 
 
 def fields_problem(fields: Any) -> Optional[str]:
@@ -115,7 +120,7 @@ def fields_not_offered(fields: Any, offered: str) -> Optional[str]:
 def write_params_problem(params: Optional[Mapping[str, Any]]) -> Optional[str]:
     """Why a write's parameters can't be sent, or None. Some tools pass on a caller's own dict."""
     for key, value in (params or {}).items():
-        lowered = str(key).strip().lower()
+        lowered = re.split(r"[\[.]", str(key))[0].strip().lower()  # "ids[0]" is "ids" to Graph
         if lowered in _REQUEST_CONTROLS:
             return f"{str(key)[:64]!r} tells Meta how to run the request, so it can't be sent as data. Nothing was sent."
         if lowered == "fields":

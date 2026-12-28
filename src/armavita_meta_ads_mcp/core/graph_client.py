@@ -479,6 +479,8 @@ def meta_api_tool(func):
             safe_kwargs = {k: ("***TOKEN***" if k == "meta_access_token" else v) for k, v in kwargs.items()}
             logger.debug("Tool call name=%s kwargs=%s", func.__name__, safe_kwargs)
 
+            if isinstance(kwargs.get("fields"), str):
+                kwargs["fields"] = id_validation.tidy_fields(kwargs["fields"])
             argument_problem = id_validation.argument_problem(kwargs)
             if argument_problem:
                 return json.dumps({"error": {"message": argument_problem}}, indent=2)

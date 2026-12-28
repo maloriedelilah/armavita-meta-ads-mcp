@@ -15,8 +15,8 @@ The lock-down is ours (Malorie, Dec 21; Errata's conditions, Confluence 114 #814
 - A Page is usable only if Meta gives this member its token, and, when the caller names the Page,
   only if the named ad account promotes it (promote_pages). Both are read every time, so losing
   either takes effect at once.
-- That is enough for reading. A tool that hides or replies must also require the MODERATE task
-  (Errata, ADS-327).
+- That is enough for reading. A tool that hides or replies must also have Meta's own yes for that
+  comment, can_hide or can_comment (Errata, ADS-331: comment_plan_tools).
 """
 
 import json

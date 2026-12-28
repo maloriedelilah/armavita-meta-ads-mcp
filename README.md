@@ -251,7 +251,7 @@ Responses preserve Meta's native `paging` object.
 
 ## Insights Query Notes
 
-- `list_insights` accepts an optional `fields` parameter (defaults to a standard KPI set). Custom derived metric names from `list_ad_custom_derived_metrics` can be passed in `fields`.
+- `list_insights` accepts an optional `fields` parameter (defaults to a standard KPI set). A name may have only letters, digits and `_`: Meta refuses one with a space, so a custom metric called "My ROAS" can't be asked for by name.
 - `list_insights` and `create_report` support either:
   - `date_range` as `{ "since": "YYYY-MM-DD", "until": "YYYY-MM-DD" }`, or
   - `date_range` as a preset (for example `last_30d`, `maximum`).

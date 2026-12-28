@@ -10,7 +10,9 @@ install, which has no such step, and check_comment_plan is for the bridge, not f
 
 - The comment must be on the ad's own post, and not written by the Page itself.
 - All of it is read from Meta again at check and at apply. If the comment was edited, hidden or
-  removed since build, the plan is refused: an approved "Thank you!" mustn't land under new words.
+  removed since build, the plan is refused: an approved "Thank you!" mustn't land under new words
+  or a new picture. (Its attachment's type and target are compared, not its media address, which
+  may change by itself. A swapped link shows only if Meta gives its target an id.)
 - Meta must say this Page may hide the comment (can_hide) or reply to it (can_comment). That
   stands in for looking up the MODERATE task: me/accounts, where tasks are listed, can leave out
   a Page the member runs ads from (ADS-327).
@@ -41,7 +43,7 @@ from .page_asset_tools import _LookupFailed, _refuse
 PLAN_SECONDS = 15 * 60
 MAX_PLANS_PER_CONNECTION = 20  # what Flight Deck lets one member have waiting
 MAX_REPLY = 2000  # in UTF-16 units, as Flight Deck counts them
-STATE_FIELDS = "id,message,created_time,is_hidden,can_hide,can_comment,from{id}"
+STATE_FIELDS = "id,message,created_time,is_hidden,can_hide,can_comment,from{id},attachment{type,target{id}}"
 LOCAL_REFUSAL = (
     "Hiding and replying work only through the hosted connector, where the author approves each one. "
     "This is a local install, so nothing was done."
@@ -118,9 +120,11 @@ async def _look(ad: str, comment_id: str, action: str, token: str) -> _Seen:
             "It needs the pages_manage_engagement permission, and a role on the Page that can moderate it."
         )
     author = row.get("from")
+    attachment = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
+    target = attachment.get("target") if isinstance(attachment.get("target"), dict) else {}
     state = _mac(
         "state", post.story, comment_id, row.get("message"), row.get("created_time"), row.get("is_hidden") is True,
-        author.get("id") if isinstance(author, dict) else None,
+        author.get("id") if isinstance(author, dict) else None, attachment.get("type"), target.get("id"),
     )
     return _Seen(state, post.ad_name, commenter, commented_at, post.page_token)
 

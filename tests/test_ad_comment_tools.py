@@ -78,7 +78,7 @@ async def test_reads_the_ads_own_post_with_the_page_token_only_there(graph):
     assert c.pop("commenter").startswith("commenter-")
     assert re.fullmatch(r"comment-[0-9a-f]{8}", c.pop("comment"))
     assert c == {"id": "9_1", "text": "Comment 1", "created_time": "2026-12-22T10:00:00+0000", "likes": 2, "replies": 1,
-                 "hidden": False, "reply_to": None, "link": "https://www.facebook.com/777/posts/9?comment_id=1"}
+                 "hidden": False, "has_attachment": False, "reply_to": None, "link": "https://www.facebook.com/777/posts/9?comment_id=1"}
     assert out["next_cursor"] == "C2" and out["notice"] == ac.NOTICE and out["ad_id"] == AD
 
 
@@ -120,6 +120,12 @@ async def test_nothing_meta_adds_to_a_row_comes_through(graph):
                            {"id": "PSID-SENTINEL", "message": "no usable id"}]}
     (c,) = (await _read())["comments"]
     assert c["reply_to"] == "9_7" and c["likes"] == 0 and c["text"] == ""
+
+
+async def test_an_attachment_is_said_but_never_described(graph):
+    graph.page = {"data": [_row(attachment={"type": "photo", "title": "NAME-SENTINEL"}), _row(2)]}
+    assert [c["has_attachment"] for c in (await _read())["comments"]] == [True, False]
+    assert "attachment{type}" in graph.calls[-1][2]["fields"]
 
 
 @pytest.mark.parametrize("kw, says", [
